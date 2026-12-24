@@ -13,7 +13,10 @@ public class TradeCall {
 
     public UUID id;
     public LocalDate tradeDate;
+    /** The stock symbol, or Angel One's trading symbol for an option. Prices are looked up with it. */
     public String symbol;
+    /** Null for a stock. */
+    public Contract contract;
     public BigDecimal entry;
     /** Never fill below the entry. */
     public boolean entryAbove;
@@ -30,6 +33,24 @@ public class TradeCall {
     public BigDecimal lastPrice;
     public Instant createdAt;
     public List<Position> positions = new ArrayList<>();
+
+    public boolean isOption() {
+        return contract != null;
+    }
+
+    /** 1 for a stock. Quantities are always whole lots. */
+    public int lotSize() {
+        return contract == null ? 1 : contract.lotSize();
+    }
+
+    /** What people read: "TATASTEEL" or "SENSEX 82000 CE 31 DEC 2026". */
+    public String name() {
+        return contract == null ? symbol : contract.fullName();
+    }
+
+    public Charges.Kind chargeKind() {
+        return contract == null ? Charges.Kind.EQUITY : contract.chargeKind();
+    }
 
     public Position main() {
         return positions.stream().filter(p -> p.main).findFirst().orElse(null);

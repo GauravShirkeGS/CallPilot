@@ -29,18 +29,20 @@ public final class DashboardPage {
             b.append("<p class=stop>New trades are blocked. Send RESUME on Telegram to allow them.</p>");
         }
         b.append("<dl><div><dt>Today after charges</dt><dd>").append(money(s.realisedToday()))
-                .append("</dd></div><div><dt>Trades today</dt><dd>").append(s.tradesToday()).append(" of ").append(s.maxTrades())
+                .append("</dd></div><div><dt>Trades today</dt><dd>").append(s.tradesToday()).append(s.maxTrades() > 0 ? " of " + s.maxTrades() : "")
                 .append("</dd></div><div><dt>Risk left today</dt><dd>").append(rupees(s.riskLeft())).append("</dd></div></dl>");
 
         b.append("<h2>Calls</h2>");
         if (s.calls().isEmpty()) {
             b.append("<p class=empty>No calls today. Send a BUY message to the Telegram bot.</p>");
         } else {
-            b.append("<div class=scroll><table><tr><th>Stock<th>Status<th>Exit rule<th class=n>Shares open<th class=n>Bought<th class=n>Last<th class=n>Stop loss<th class=n>Target<th class=n>Booked</tr>");
+            b.append("<div class=scroll><table><tr><th>Stock / option<th>Status<th>Exit rule<th class=n>Quantity open<th class=n>Bought<th class=n>Last<th class=n>Stop loss<th class=n>Target<th class=n>Booked</tr>");
             for (TradeCall c : s.calls()) {
                 Position m = c.main();
-                b.append("<tr><td><b>").append(esc(c.symbol)).append("</b><td>").append(status(c, m)).append("<td>").append(c.rule.label)
-                        .append("<td class=n>").append(m == null ? "–" : m.openQuantity + " of " + m.quantity)
+                b.append("<tr><td><b>").append(esc(c.name())).append("</b>")
+                        .append(c.isOption() ? "<br><small>" + esc(c.contract.exchange()) + " · lot " + c.lotSize() + "</small>" : "")
+                        .append("<td>").append(status(c, m)).append("<td>").append(c.rule.label)
+                        .append("<td class=n>").append(m == null ? "–" : m.openQuantity + " of " + m.quantity + (c.isOption() ? " (" + m.lots() + (m.lots() == 1 ? " lot)" : " lots)") : ""))
                         .append("<td class=n>").append(m == null ? "–" : rupees(m.buyPrice))
                         .append("<td class=n>").append(c.lastPrice == null ? "–" : rupees(c.lastPrice))
                         .append("<td class=n>").append(rupees(m == null ? c.stopLoss : m.stop))

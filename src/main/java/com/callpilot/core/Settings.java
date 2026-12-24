@@ -9,6 +9,7 @@ import java.util.Set;
 public record Settings(
         BigDecimal riskPerTrade,
         BigDecimal maxDailyLoss,
+        /** 0 means no daily count. */
         int maxTradesPerDay,
         BigDecimal maxCapitalPerTrade,
         /** How far from ENTRY a buy may fill, in percent. */
@@ -20,5 +21,11 @@ public record Settings(
         LocalTime marketOpen,
         LocalTime lastEntry,
         LocalTime squareOff,
-        Set<LocalDate> holidays) {
+        Set<LocalDate> holidays,
+        /** Most money in all open and waiting trades together. */
+        BigDecimal totalCapital,
+        /** Most trades open or waiting at the same time. 0 means no limit. */
+        int maxOpenTrades,
+        /** Entry tolerance for options, in percent of the premium. */
+        BigDecimal optionEntryTolerancePercent) {
 }

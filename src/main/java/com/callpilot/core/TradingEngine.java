@@ -12,7 +12,9 @@ import java.time.LocalTime;
 import java.util.ArrayList;
 import java.util.Comparator;
 import java.util.HashSet;
+import java.util.LinkedHashMap;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
@@ -22,6 +24,7 @@ import java.util.stream.Collectors;
 /**
  * Decides what to do with calls and prices. Paper trading only: nothing here can reach a broker.
  * All public methods are synchronized, so a price update and a message can never act on a trade together.
+ * Stocks and options work the same way; an option trades in whole lots and its prices are premiums.
  */
 public class TradingEngine {
     private static final BigDecimal HUNDRED = BigDecimal.valueOf(100);
@@ -31,16 +34,23 @@ public class TradingEngine {
     private final Store store;
     private final Notifier notifier;
     private final Clock clock;
+    private final ContractBook contracts;
     private final List<TradeCall> calls = new ArrayList<>();
     private final Set<UUID> warnedNoPrice = new HashSet<>();
     private boolean stopped;
 
     public TradingEngine(Settings settings, PriceFeed prices, Store store, Notifier notifier, Clock clock) {
+        this(settings, prices, store, notifier, clock, ContractBook.NONE);
+    }
+
+    public TradingEngine(Settings settings, PriceFeed prices, Store store, Notifier notifier, Clock clock,
+                         ContractBook contracts) {
         this.settings = settings;
         this.prices = prices;
         this.store = store;
         this.notifier = notifier;
         this.clock = clock;
+        this.contracts = contracts;
     }
 
     /** Restores open trades and today's results after a restart. */
@@ -60,34 +70,59 @@ public class TradingEngine {
         }
         checkFresh(sentAt);
         checkMarketOpenForEntry();
-        if (live(cmd.symbol()).isPresent()) {
-            throw new CallPilotException("There is already an active trade in " + cmd.symbol() + ".");
+        Contract contract = cmd.option() == null ? null : contracts.find(cmd.option(), today());
+        String symbol = contract == null ? cmd.symbol() : contract.tradingSymbol();
+        String name = contract == null ? symbol : contract.fullName();
+        if (live(symbol).isPresent()) {
+            throw new CallPilotException("There is already an active trade in " + name + ".");
+        }
+        if (contract != null && contract.expiry().equals(today()) && !now().toLocalTime().isBefore(settings.lastEntry())) {
+            throw new CallPilotException(name + " expires today, and new trades on it stop at " + settings.lastEntry() + ".");
+        }
+        List<TradeCall> active = calls.stream().filter(TradeCall::isLive).toList();
+        if (settings.maxOpenTrades() > 0 && active.size() >= settings.maxOpenTrades()) {
+            throw new CallPilotException("Only " + settings.maxOpenTrades() + (settings.maxOpenTrades() == 1 ? " trade" : " trades")
+                    + " at a time. Still active: " + active.stream().map(TradeCall::name).collect(Collectors.joining(", ")) + ".");
         }
         long used = todays().filter(c -> c.status != TradeCall.Status.CANCELLED).count();
-        if (used >= settings.maxTradesPerDay()) {
+        if (settings.maxTradesPerDay() > 0 && used >= settings.maxTradesPerDay()) {
             throw new CallPilotException("Daily limit of " + settings.maxTradesPerDay() + " trades reached.");
         }
         BigDecimal budget = settings.riskPerTrade().min(remainingLossLimit());
-        BigDecimal riskPerShare = cmd.entry().subtract(cmd.stopLoss());
-        if (budget.compareTo(riskPerShare) < 0) {
-            throw new CallPilotException("Not enough risk limit left for this trade. Left today: "
-                    + rupees(remainingLossLimit().max(BigDecimal.ZERO)) + ", needed for one share: " + rupees(riskPerShare) + ".");
-        }
-        if (cmd.entry().compareTo(settings.maxCapitalPerTrade()) > 0) {
-            throw new CallPilotException("One share costs more than the limit per trade ("
-                    + rupees(settings.maxCapitalPerTrade()) + ").");
+        BigDecimal riskPerUnit = cmd.entry().subtract(cmd.stopLoss());
+        BigDecimal capital = capitalLeft(null);
+        if (contract != null) {
+            BigDecimal lot = BigDecimal.valueOf(contract.lotSize());
+            BigDecimal lotCost = cmd.entry().multiply(lot);
+            BigDecimal lotRisk = riskPerUnit.multiply(lot);
+            if (lotCost.compareTo(capital) > 0 || lotRisk.compareTo(budget) > 0) {
+                throw new CallPilotException("One lot of " + name + " is more than the limits allow. 1 lot = "
+                        + contract.lotSize() + " units: costs " + rupees(lotCost) + " and risks " + rupees(lotRisk)
+                        + " before charges. Allowed now: " + rupees(capital.max(BigDecimal.ZERO)) + " capital and "
+                        + rupees(budget.max(BigDecimal.ZERO)) + " risk.");
+            }
+        } else {
+            if (budget.compareTo(riskPerUnit) < 0) {
+                throw new CallPilotException("Not enough risk limit left for this trade. Left today: "
+                        + rupees(remainingLossLimit().max(BigDecimal.ZERO)) + ", needed for one share: " + rupees(riskPerUnit) + ".");
+            }
+            if (cmd.entry().compareTo(capital) > 0) {
+                throw new CallPilotException("One share costs more than the capital allowed for this trade ("
+                        + rupees(capital.max(BigDecimal.ZERO)) + ").");
+            }
         }
 
         TradeCall call = new TradeCall();
         call.id = UUID.randomUUID();
         call.tradeDate = today();
-        call.symbol = cmd.symbol();
+        call.symbol = symbol;
+        call.contract = contract;
         call.entry = cmd.entry();
         call.entryAbove = cmd.above();
         call.stopLoss = cmd.stopLoss();
         call.target = cmd.target();
         call.rule = cmd.rule() != null ? cmd.rule() : settings.defaultExitRule();
-        call.trail = cmd.trail() != null ? cmd.trail() : riskPerShare;
+        call.trail = cmd.trail() != null ? cmd.trail() : riskPerUnit;
         call.reason = cmd.reason();
         call.rawMessage = rawMessage;
         call.riskBudget = budget;
@@ -100,68 +135,72 @@ public class TradingEngine {
         // Try to fill now instead of waiting for the next price update.
         prices.latest(call.symbol).ifPresent(p -> tryFill(call, p));
         if (call.status == TradeCall.Status.CANCELLED) {
-            return call.symbol + " was not bought: " + call.note + ".";
+            return name + " was not bought: " + call.note + ".";
         }
         if (call.status == TradeCall.Status.OPEN) {
             return "Accepted.";
         }
-        return "Accepted. Waiting for " + call.symbol + " to trade near " + rupees(call.entry)
+        return "Accepted. Waiting for " + name + " to trade near " + rupees(call.entry)
                 + " (up to " + settings.entryExpiryMinutes() + " minutes).";
     }
 
-    public synchronized String exit(String symbol) {
-        TradeCall call = requireLive(symbol);
+    public synchronized String exit(String ref) {
+        TradeCall call = requireLive(ref);
         if (call.status == TradeCall.Status.WAITING) {
             cancel(call, "cancelled by message");
-            return symbol + " cancelled before it was bought.";
+            return call.name() + " cancelled before it was bought.";
         }
         closeByHand(call, "Manual exit");
         return "Done.";
     }
 
-    public synchronized String sellHalf(String symbol) {
-        TradeCall call = requireLive(symbol);
+    public synchronized String sellHalf(String ref) {
+        TradeCall call = requireLive(ref);
         Position main = call.main();
         if (main == null) {
-            throw new CallPilotException(symbol + " has not been bought yet.");
+            throw new CallPilotException(call.name() + " has not been bought yet.");
         }
-        int half = main.openQuantity / 2;
+        int half = main.openQuantity / main.lotSize / 2 * main.lotSize;
         if (half == 0) {
-            throw new CallPilotException("Only one share is left. Send EXIT " + symbol + " to sell it.");
+            throw new CallPilotException(call.isOption()
+                    ? "Only 1 lot of " + call.name() + " is open, so it cannot be split. Send EXIT " + ref + " to sell it."
+                    : "Only one share is left. Send EXIT " + ref + " to sell it.");
         }
-        BigDecimal price = requirePrice(symbol);
+        BigDecimal price = requirePrice(call);
         main.sell(half, price, "Manual half", clock.instant());
         store.save(call);
-        notifier.send("Sold half: " + half + " " + symbol + " at " + rupees(price) + ". " + main.openQuantity
-                + " left, stop loss " + rupees(main.stop) + ".", call.id);
+        notifier.send("Sold half: " + quantityText(call, half) + " " + call.name() + " at " + rupees(price) + ". "
+                + quantityText(call, main.openQuantity) + " left, stop loss " + rupees(main.stop) + ".", call.id);
         return "Done.";
     }
 
-    public synchronized String moveStop(String symbolOrNull, BigDecimal price) {
-        String symbol = symbolOrNull;
-        if (symbol == null) {
+    public synchronized String moveStop(String refOrNull, BigDecimal price) {
+        TradeCall call;
+        if (refOrNull == null) {
             List<TradeCall> open = calls.stream().filter(c -> c.status == TradeCall.Status.OPEN).toList();
             if (open.size() != 1) {
                 throw new CallPilotException(open.isEmpty() ? "No open trade."
                         : "More than one trade is open. Send for example: SL " + open.get(0).symbol + " " + price);
             }
-            symbol = open.get(0).symbol;
+            call = open.get(0);
+        } else {
+            call = requireLive(refOrNull);
         }
-        TradeCall call = requireLive(symbol);
         Position main = call.main();
         if (main == null) {
-            throw new CallPilotException(symbol + " has not been bought yet.");
+            throw new CallPilotException(call.name() + " has not been bought yet.");
         }
         if (price.compareTo(main.stop) <= 0) {
             throw new CallPilotException("The stop loss can only move up. It is now " + rupees(main.stop) + ".");
         }
-        if (price.compareTo(requirePrice(symbol)) >= 0) {
-            throw new CallPilotException("That is above the current price. To sell now send: EXIT " + symbol);
+        if (price.compareTo(requirePrice(call)) >= 0) {
+            throw new CallPilotException("That is above the current price. To sell now send: EXIT "
+                    + (refOrNull != null ? refOrNull : call.isOption() ? call.contract.label() : call.symbol));
         }
         main.raiseStop(price);
         call.positions.stream().filter(p -> !p.main && p.rule == ExitRule.MANUAL && p.isOpen()).forEach(p -> p.raiseStop(price));
         store.save(call);
-        return symbol + " stop loss is now " + rupees(price) + ".";
+        return call.name() + " stop loss is now " + rupees(price) + ".";
     }
 
     public synchronized String stopAll() {
@@ -178,7 +217,7 @@ public class TradingEngine {
                     closeByHand(call, "STOP ALL");
                     sold++;
                 } catch (CallPilotException e) {
-                    failed.add(call.symbol);
+                    failed.add(call.name());
                 }
             }
         }
@@ -193,10 +232,11 @@ public class TradingEngine {
         return "New trades are allowed again. The daily limits still apply.";
     }
 
-    public synchronized String setPrice(String symbol, BigDecimal price) {
-        prices.setPrice(symbol, price);
+    public synchronized String setPrice(String ref, BigDecimal price) {
+        TradeCall call = requireLive(ref);
+        prices.setPrice(call.symbol, price);
         onPrices();
-        return symbol + " simulated price is now " + rupees(price) + ".";
+        return call.name() + " simulated " + (call.isOption() ? "premium" : "price") + " is now " + rupees(price) + ".";
     }
 
     public synchronized String status() {
@@ -204,14 +244,14 @@ public class TradingEngine {
         StringBuilder b = new StringBuilder(s.stopped() ? "STOPPED: new trades are blocked\n" : "");
         b.append("PAPER TRADING").append(s.simulatedPrices() ? " with SIMULATED prices" : "").append('\n')
                 .append("Today after charges: ").append(rupees(s.realisedToday()))
-                .append("\nTrades: ").append(s.tradesToday()).append(" of ").append(s.maxTrades())
+                .append("\nTrades: ").append(s.tradesToday()).append(s.maxTrades() > 0 ? " of " + s.maxTrades() : "")
                 .append("\nRisk left today: ").append(rupees(s.riskLeft()));
         for (TradeCall c : s.calls()) {
             if (c.status == TradeCall.Status.WAITING) {
-                b.append('\n').append(c.symbol).append(": waiting for ").append(rupees(c.entry));
+                b.append('\n').append(c.name()).append(": waiting for ").append(rupees(c.entry));
             } else if (c.status == TradeCall.Status.OPEN) {
                 Position m = c.main();
-                b.append('\n').append(c.symbol).append(": ").append(m.openQuantity).append(" at ").append(rupees(m.buyPrice))
+                b.append('\n').append(c.name()).append(": ").append(quantityText(c, m.openQuantity)).append(" at ").append(rupees(m.buyPrice))
                         .append(", now ").append(rupees(c.lastPrice)).append(", SL ").append(rupees(m.stop));
             }
         }
@@ -223,13 +263,18 @@ public class TradingEngine {
                 .orElseThrow(() -> new CallPilotException("That trade is already closed."));
     }
 
-    /** Symbols with a waiting or open trade, and the ID of that trade. */
+    /**
+     * Names that channel posts may use for a waiting or open trade, and the ID of that trade: the stock symbol, or
+     * the underlying (such as SENSEX) of an option.
+     */
     public synchronized Map<String, UUID> liveCalls() {
-        return calls.stream().filter(TradeCall::isLive).collect(Collectors.toMap(c -> c.symbol, c -> c.id));
+        Map<String, UUID> names = new LinkedHashMap<>();
+        calls.stream().filter(TradeCall::isLive).forEach(c -> names.put(c.isOption() ? c.contract.underlying() : c.symbol, c.id));
+        return names;
     }
 
-    public synchronized boolean isPartlySold(String symbol) {
-        Position main = requireLive(symbol).main();
+    public synchronized boolean isPartlySold(String ref) {
+        Position main = requireLive(ref).main();
         return main != null && main.openQuantity < main.quantity;
     }
 
@@ -242,19 +287,21 @@ public class TradingEngine {
             if (!call.needsPrices()) {
                 continue;
             }
-            boolean mustClose = squareOff || (settings.enforceMarketHours() && call.tradeDate.isBefore(today()) && isMarketOpen());
+            boolean expiring = expiresNow(call);
+            boolean mustClose = squareOff || expiring
+                    || (settings.enforceMarketHours() && call.tradeDate.isBefore(today()) && isMarketOpen());
             if (call.status == TradeCall.Status.WAITING) {
                 Duration age = Duration.between(call.createdAt, clock.instant());
                 if (mustClose || age.toMinutes() >= settings.entryExpiryMinutes()) {
-                    cancel(call, "price did not come near the entry in time");
-                    notifier.send(call.symbol + " was not bought: " + call.note + ".", null);
+                    cancel(call, expiring ? "the contract expires today" : "price did not come near the entry in time");
+                    notifier.send(call.name() + " was not bought: " + call.note + ".", null);
                     continue;
                 }
             }
             Optional<BigDecimal> latest = prices.latest(call.symbol);
             if (latest.isEmpty()) {
                 if (mustClose && warnedNoPrice.add(call.id)) {
-                    notifier.send("WARNING: " + call.symbol + " should be closed now, but there is no price for it.", null);
+                    notifier.send("WARNING: " + call.name() + " should be closed now, but there is no price for it.", null);
                 }
                 continue;
             }
@@ -262,10 +309,10 @@ public class TradingEngine {
             if (call.status == TradeCall.Status.WAITING) {
                 tryFill(call, price);
                 if (call.status == TradeCall.Status.CANCELLED) {
-                    notifier.send(call.symbol + " was not bought: " + call.note + ".", null);
+                    notifier.send(call.name() + " was not bought: " + call.note + ".", null);
                 }
             } else if (mustClose) {
-                closePositions(call, price);
+                closePositions(call, price, expiring ? "Expiry day square-off" : "Square-off time");
             } else if (isMarketOpen() || !settings.enforceMarketHours()) {
                 applyPrice(call, price);
             }
@@ -274,35 +321,71 @@ public class TradingEngine {
         calls.removeIf(c -> !c.needsPrices() && c.tradeDate.isBefore(today()));
     }
 
+    /** An option is closed at square-off time on its expiry day, even when market hours are not enforced. */
+    private boolean expiresNow(TradeCall call) {
+        if (!call.isOption()) {
+            return false;
+        }
+        LocalDate expiry = call.contract.expiry();
+        return today().isAfter(expiry) || (today().equals(expiry) && !now().toLocalTime().isBefore(settings.squareOff()));
+    }
+
     private void tryFill(TradeCall call, BigDecimal price) {
         call.lastPrice = price;
         if (price.compareTo(call.stopLoss) <= 0) {
             cancel(call, "the price (" + rupees(price) + ") is already at or below the stop loss");
             return;
         }
-        BigDecimal tolerance = call.entry.multiply(settings.entryTolerancePercent()).divide(HUNDRED, 4, RoundingMode.HALF_UP);
+        BigDecimal percent = call.isOption() ? settings.optionEntryTolerancePercent() : settings.entryTolerancePercent();
+        BigDecimal tolerance = call.entry.multiply(percent).divide(HUNDRED, 4, RoundingMode.HALF_UP);
         if (price.subtract(call.entry).abs().compareTo(tolerance) > 0 || price.compareTo(call.target) >= 0
                 || (call.entryAbove && price.compareTo(call.entry) < 0)) {
             return;
         }
-        // The larger distance keeps the quantity sensible when the price is just above the stop.
-        BigDecimal riskPerShare = price.max(call.entry).subtract(call.stopLoss);
-        int qty = call.riskBudget.divide(riskPerShare, 0, RoundingMode.DOWN)
-                .min(settings.maxCapitalPerTrade().divide(price, 0, RoundingMode.DOWN)).intValue();
+        int qty = quantity(call, price, capitalLeft(call));
         if (qty < 1) {
-            cancel(call, "one share is more than the limits allow");
+            cancel(call, call.isOption() ? "one lot is more than the limits allow at " + rupees(price)
+                    : "one share is more than the limits allow");
             return;
         }
-        call.positions.add(Position.open(true, call.rule, qty, price, call.stopLoss, call.target, call.trail));
+        LocalDate day = today();
+        call.positions.add(Position.open(true, call.rule, qty, price, call.stopLoss, call.target, call.trail,
+                call.lotSize(), call.chargeKind(), day));
         for (ExitRule rule : ExitRule.values()) {
-            call.positions.add(Position.open(false, rule, qty, price, call.stopLoss, call.target, call.trail));
+            call.positions.add(Position.open(false, rule, qty, price, call.stopLoss, call.target, call.trail,
+                    call.lotSize(), call.chargeKind(), day));
         }
         call.status = TradeCall.Status.OPEN;
         store.save(call);
-        notifier.send("PAPER BUY " + qty + " " + call.symbol + " at " + rupees(price)
+        String what = call.isOption()
+                ? quantityText(call, qty) + " " + call.contract.label() + " at " + rupees(price) + " premium"
+                        + "\nExpiry " + call.contract.expiryText() + " · " + call.contract.exchange()
+                        + " · lot size " + call.lotSize()
+                : qty + " " + call.symbol + " at " + rupees(price);
+        notifier.send("PAPER BUY " + what
                 + "\nStop loss " + rupees(call.stopLoss) + ", target " + rupees(call.target)
                 + "\nExit: " + call.rule.label
                 + "\nAt risk: " + rupees(call.main().openRisk()) + " before charges", call.id);
+    }
+
+    /**
+     * Whole lots (shares for a stock) within the call's risk budget and the capital left.
+     * The larger of entry and price is used for the risk, which keeps the quantity sensible just above the stop.
+     */
+    private int quantity(TradeCall call, BigDecimal price, BigDecimal capital) {
+        BigDecimal lot = BigDecimal.valueOf(call.lotSize());
+        BigDecimal riskPerUnit = price.max(call.entry).subtract(call.stopLoss);
+        BigDecimal lots = call.riskBudget.divide(riskPerUnit.multiply(lot), 0, RoundingMode.DOWN)
+                .min(capital.max(BigDecimal.ZERO).divide(price.multiply(lot), 0, RoundingMode.DOWN));
+        return lots.max(BigDecimal.ZERO).intValue() * call.lotSize();
+    }
+
+    private static String quantityText(TradeCall call, int qty) {
+        if (!call.isOption()) {
+            return String.valueOf(qty);
+        }
+        int lots = qty / call.lotSize();
+        return lots + (lots == 1 ? " lot" : " lots") + " (" + qty + ")";
     }
 
     private void applyPrice(TradeCall call, BigDecimal price) {
@@ -316,7 +399,7 @@ public class TradingEngine {
             if (p.main && event != null) {
                 if (p.isOpen()) {
                     int sold = before - p.openQuantity;
-                    notifier.send(call.symbol + ": " + event + (sold > 0 ? ". Sold " + sold : "")
+                    notifier.send(call.name() + ": " + event + (sold > 0 ? ". Sold " + quantityText(call, sold) : "")
                             + ". Stop loss " + rupees(p.stop) + ".", call.id);
                 } else {
                     mainClosed(call, event);
@@ -326,13 +409,13 @@ public class TradingEngine {
         store.save(call);
     }
 
-    private void closePositions(TradeCall call, BigDecimal price) {
+    private void closePositions(TradeCall call, BigDecimal price, String reason) {
         call.lastPrice = price;
         for (Position p : call.positions) {
             if (p.isOpen()) {
-                p.sell(p.openQuantity, price, "Square-off time", clock.instant());
+                p.sell(p.openQuantity, price, reason, clock.instant());
                 if (p.main) {
-                    mainClosed(call, "Square-off time");
+                    mainClosed(call, reason);
                 }
             }
         }
@@ -341,7 +424,7 @@ public class TradingEngine {
 
     /** Closes the main trade and the "manual exit" comparison. The other rules carry on by themselves. */
     private void closeByHand(TradeCall call, String reason) {
-        BigDecimal price = requirePrice(call.symbol);
+        BigDecimal price = requirePrice(call);
         call.lastPrice = price;
         for (Position p : call.positions) {
             if (p.isOpen() && (p.main || p.rule == ExitRule.MANUAL)) {
@@ -356,7 +439,7 @@ public class TradingEngine {
     private void mainClosed(TradeCall call, String why) {
         call.status = TradeCall.Status.CLOSED;
         Position m = call.main();
-        notifier.send("PAPER SELL " + call.symbol + " at " + rupees(m.exitReason.equals("Target") ? m.target : call.lastPrice)
+        notifier.send("PAPER SELL " + call.name() + " at " + rupees(m.exitReason.equals("Target") ? m.target : call.lastPrice)
                 + "\n" + why + "\nResult after charges: " + rupees(m.net())
                 + "\nToday: " + rupees(realisedToday()), null);
     }
@@ -388,6 +471,22 @@ public class TradingEngine {
         return settings.maxDailyLoss().add(realisedToday()).subtract(atRisk);
     }
 
+    /** Capital a new or waiting trade may use: the limit per trade, or what the total capital still has free. */
+    private BigDecimal capitalLeft(TradeCall except) {
+        BigDecimal inUse = calls.stream().filter(c -> c != except && c.isLive()).map(this::capitalOf)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+        return settings.maxCapitalPerTrade().min(settings.totalCapital().subtract(inUse));
+    }
+
+    /** Bought trades count at their buy cost, waiting trades at what they would buy at their entry. */
+    private BigDecimal capitalOf(TradeCall c) {
+        if (c.status == TradeCall.Status.OPEN) {
+            Position m = c.main();
+            return m.buyPrice.multiply(BigDecimal.valueOf(m.openQuantity));
+        }
+        return c.entry.multiply(BigDecimal.valueOf(quantity(c, c.entry, settings.maxCapitalPerTrade())));
+    }
+
     private void checkFresh(Instant sentAt) {
         if (Duration.between(sentAt, clock.instant()).getSeconds() > settings.maxMessageAgeSeconds()) {
             throw new CallPilotException("That message is too old, so it was not used. Send it again if it is still valid.");
@@ -413,12 +512,41 @@ public class TradingEngine {
         return calls.stream().filter(c -> c.symbol.equals(symbol) && c.isLive()).findFirst();
     }
 
-    private TradeCall requireLive(String symbol) {
-        return live(symbol).orElseThrow(() -> new CallPilotException("There is no active trade in " + symbol + "."));
+    /**
+     * Finds the one active trade a message means: a stock symbol, an option underlying such as SENSEX, or
+     * "SENSEX 82000 CE". When more than one trade matches, nothing is guessed.
+     */
+    private TradeCall requireLive(String ref) {
+        String r = ref.trim().toUpperCase(Locale.ROOT).replaceAll("\\s+", " ");
+        List<TradeCall> live = calls.stream().filter(TradeCall::isLive).toList();
+        String[] parts = r.split(" ");
+        List<TradeCall> matches = live.stream().filter(c -> {
+            if (c.symbol.equals(r)) {
+                return true;
+            }
+            if (!c.isOption()) {
+                return false;
+            }
+            if (parts.length == 1) {
+                return c.contract.underlying().equals(r);
+            }
+            return parts.length == 3 && c.contract.label().equals(r);
+        }).toList();
+        if (matches.isEmpty()) {
+            throw new CallPilotException("There is no active trade in " + ref + ".");
+        }
+        if (matches.size() > 1) {
+            throw new CallPilotException(matches.size() + " trades are active for " + ref + ": "
+                    + matches.stream().map(TradeCall::name).collect(Collectors.joining(", "))
+                    + ". Nothing was done. Name one, for example: EXIT " + (matches.get(0).isOption()
+                    ? matches.get(0).contract.label() : matches.get(0).symbol));
+        }
+        return matches.get(0);
     }
 
-    private BigDecimal requirePrice(String symbol) {
-        return prices.latest(symbol).orElseThrow(() -> new CallPilotException("No current price for " + symbol + ", so nothing was done."));
+    private BigDecimal requirePrice(TradeCall call) {
+        return prices.latest(call.symbol).orElseThrow(
+                () -> new CallPilotException("No current price for " + call.name() + ", so nothing was done."));
     }
 
     private java.util.stream.Stream<TradeCall> todays() {

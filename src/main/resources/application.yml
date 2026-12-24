@@ -1,6 +1,10 @@
 spring:
   application:
     name: callpilot
+  task:
+    scheduling:
+      pool:
+        size: 4   # the daily instrument download must not hold up the price checks
   datasource:
     url: ${DB_URL:jdbc:postgresql://localhost:5432/callpilot}
     username: ${DB_USER:callpilot}
@@ -11,11 +15,15 @@ server:
   address: 127.0.0.1   # the dashboard has no login, so keep it on this computer only
 
 callpilot:
-  risk-per-trade: ${RISK_PER_TRADE:500}
-  max-daily-loss: ${MAX_DAILY_LOSS:1500}
-  max-trades-per-day: ${MAX_TRADES_PER_DAY:3}
-  max-capital-per-trade: ${MAX_CAPITAL_PER_TRADE:25000}
-  entry-tolerance-percent: 0.3     # buy only within this distance of ENTRY
+  # Virtual account. Used for stocks and options alike.
+  total-capital: ${TOTAL_CAPITAL:10000}            # all open and waiting trades together
+  max-open-trades: ${MAX_OPEN_TRADES:1}            # trades at the same time; 0 = no limit
+  max-capital-per-trade: ${MAX_CAPITAL_PER_TRADE:10000}  # as many whole lots or shares as fit in this
+  risk-per-trade: ${RISK_PER_TRADE:1000}           # most one trade may lose at its stop loss, before charges
+  max-daily-loss: ${MAX_DAILY_LOSS:2000}
+  max-trades-per-day: ${MAX_TRADES_PER_DAY:0}      # 0 = no daily count
+  entry-tolerance-percent: 0.3     # stocks: buy only within this distance of ENTRY
+  option-entry-tolerance-percent: ${OPTION_ENTRY_TOLERANCE_PERCENT:1.0}  # options: same, on the premium
   entry-expiry-minutes: 30         # give up if the price does not come near ENTRY
   max-message-age-seconds: 60      # ignore old BUY messages, for example after a restart
   default-exit-rule: HALF_TRAIL    # FULL, HALF_TRAIL, TRAIL or MANUAL
@@ -26,6 +34,10 @@ callpilot:
   square-off: "15:10"
   holidays: ["2026-12-25"]         # add the NSE holiday list for 2027
   simulated-step-percent: 0.15     # size of the random price moves, per second
+  options:
+    # Angel One's public instrument file (no login). Loaded daily after 08:30; option calls are refused until it is.
+    instrument-url: https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json
+    cache-dir: data
   telegram:
     api-url: https://api.telegram.org
     token: ${TELEGRAM_BOT_TOKEN:}

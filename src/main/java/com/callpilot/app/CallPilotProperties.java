@@ -27,15 +27,23 @@ public record CallPilotProperties(
         String squareOff,
         List<String> holidays,
         double simulatedStepPercent,
+        BigDecimal totalCapital,
+        int maxOpenTrades,
+        BigDecimal optionEntryTolerancePercent,
+        Options options,
         Telegram telegram) {
 
     public record Telegram(String apiUrl, String token, List<Long> allowedIds) {}
+
+    /** Where Angel One's public instrument file comes from, and where the daily copy is kept. */
+    public record Options(String instrumentUrl, String cacheDir) {}
 
     Settings toSettings() {
         Set<LocalDate> days = holidays == null ? Set.of()
                 : holidays.stream().filter(h -> !h.isBlank()).map(LocalDate::parse).collect(Collectors.toSet());
         return new Settings(riskPerTrade, maxDailyLoss, maxTradesPerDay, maxCapitalPerTrade, entryTolerancePercent,
                 entryExpiryMinutes, maxMessageAgeSeconds, defaultExitRule, enforceMarketHours,
-                LocalTime.parse(marketOpen), LocalTime.parse(lastEntry), LocalTime.parse(squareOff), days);
+                LocalTime.parse(marketOpen), LocalTime.parse(lastEntry), LocalTime.parse(squareOff), days,
+                totalCapital, maxOpenTrades, optionEntryTolerancePercent);
     }
 }

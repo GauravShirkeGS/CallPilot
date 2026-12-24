@@ -2,6 +2,7 @@ package com.callpilot.app;
 
 import com.callpilot.core.SimulatedPriceFeed;
 import com.callpilot.core.TradingEngine;
+import java.nio.file.Path;
 import java.time.Clock;
 import java.time.ZoneId;
 import java.util.List;
@@ -16,6 +17,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 @Configuration
 @EnableScheduling
 public class AppConfig {
+    private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
+
     @Bean
     JdbcStore store(JdbcTemplate jdbc, PlatformTransactionManager transactions) {
         return new JdbcStore(jdbc, new TransactionTemplate(transactions));
@@ -33,8 +36,14 @@ public class AppConfig {
     }
 
     @Bean
-    TradingEngine engine(CallPilotProperties p, SimulatedPriceFeed feed, JdbcStore store, TelegramBot bot) {
-        TradingEngine engine = new TradingEngine(p.toSettings(), feed, store, bot, Clock.system(ZoneId.of("Asia/Kolkata")));
+    AngelContractBook contractBook(CallPilotProperties p) {
+        return new AngelContractBook(p.options().instrumentUrl(), Path.of(p.options().cacheDir()), Clock.system(IST));
+    }
+
+    @Bean
+    TradingEngine engine(CallPilotProperties p, SimulatedPriceFeed feed, JdbcStore store, TelegramBot bot,
+                         AngelContractBook contracts) {
+        TradingEngine engine = new TradingEngine(p.toSettings(), feed, store, bot, Clock.system(IST), contracts);
         engine.start();
         bot.start(engine);
         return engine;
