@@ -39,7 +39,14 @@ public class CommandHandler {
 
     public String handle(String text, Instant sentAt) {
         try {
-            Command command = parser.parse(text);
+            Command command;
+            try {
+                command = parser.parse(text);
+            } catch (CallPilotException e) {
+                Plan.log("bot message", text, "not understood - " + e.getMessage() + " Nothing will be done.");
+                throw e;
+            }
+            Plan.log("bot message", text, engine.plan(command, sentAt));
             if (command instanceof Command.Buy c) {
                 return engine.buy(c, text, sentAt);
             } else if (command instanceof Command.Exit c) {

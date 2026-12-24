@@ -17,6 +17,7 @@ import java.util.List;
 import java.util.Map;
 import java.util.Optional;
 import java.util.Set;
+import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 
@@ -36,9 +37,27 @@ class OptionTradingTest {
     private CommandHandler bot;
     private ChannelHandler channel;
 
+    private final List<String> plans = new ArrayList<>();
+
     @BeforeEach
     void setUp() {
         start("10000", 1, SampleContracts.list());
+        Plan.listener = plans::add;
+    }
+
+    @AfterEach
+    void tearDown() {
+        Plan.listener = null;
+    }
+
+    private String lastPlan() {
+        return plans.get(plans.size() - 1);
+    }
+
+    private void assertPlan(String... parts) {
+        for (String part : parts) {
+            assertTrue(lastPlan().contains(part), "missing \"" + part + "\" in:\n" + lastPlan());
+        }
     }
 
     private void start(String totalCapital, int maxOpenTrades, ContractBook book) {
@@ -238,5 +257,54 @@ class OptionTradingTest {
         market.put("TATASTEEL", bd("150"));
         assertEquals("Accepted.", say("BUY TATASTEEL\nENTRY 150\nSL 146\nTARGET 158"));
         assertEquals(66, call().main().quantity); // ₹10,000 / ₹150, below the 250 shares the risk would allow
+    }
+
+    // ---- PLAN log ---------------------------------------------------------------------------
+
+    @Test
+    void planExplainsAChannelCallBeforeItIsTraded() {
+        market.put(SENSEX_CE, bd("420"));
+        post(EXAMPLE);
+        assertPlan("PLAN for channel post \"Sensex 82000 ce / Buy 420 / Tgt 500 / Sl 380\"",
+                "BUY option SENSEX 82000 CE, expiry nearest that has not passed",
+                "entry ₹420.00, stop loss ₹380.00, target ₹500.00",
+                "contract: SENSEX 82000 CE 31 DEC 2026 · BFO · lot 20 · token 1001",
+                "between ₹415.80 and ₹424.20 (1%)",
+                "size at the entry: 1 lot (20), cost ₹8,400.00, risk ₹800.00",
+                "at ₹500.00 nothing is sold (1 lot)", "checks: all pass now");
+        assertEquals(TradeCall.Status.OPEN, call().status);
+    }
+
+    @Test
+    void planShowsWhyACallWillBeRefusedAndChangesNothing() {
+        market.put(SENSEX_CE, bd("600"));
+        say("BUY SENSEX 82000 CE AT 600 SL 560 TGT 700");
+        assertPlan("PLAN for bot message", "size: NONE - one lot costs ₹12,000.00 and risks ₹800.00",
+                "WILL BE REFUSED: One lot of SENSEX 82000 CE 31 DEC 2026 is more than the limits allow");
+        say("BUY SENSEX 82050 CE AT 420 SL 380 TGT 500");
+        assertPlan("contract: NOT FOUND - there is no SENSEX 82050 CE", "WILL BE REFUSED");
+        post("Sensex 82000 ce\nBuy 420\nTgt 500");
+        assertPlan("not clear enough: no stop loss", "Nothing will be done");
+        post("Good morning, market looks strong");
+        assertPlan("Not a call and not about an open trade");
+        say("hello bhai");
+        assertPlan("not understood");
+        assertTrue(store.saved.isEmpty());
+    }
+
+    @Test
+    void planForStocksExitsAndHalves() {
+        market.put("TATASTEEL", bd("150"));
+        say("BUY TATASTEEL ENTRY 150 SL 146 TARGET 158");
+        assertPlan("BUY stock TATASTEEL", "between ₹149.55 and ₹150.45 (0.3%)", "size at the entry: 66 shares, cost ₹9,900.00");
+        say("HALF TATASTEEL");
+        assertPlan("Sell 33 of TATASTEEL at the current price (now ₹150.00), keep 33");
+        say("EXIT TATASTEEL");
+        market.put(SENSEX_CE, bd("420"));
+        post(EXAMPLE);
+        post("Sensex exit");
+        assertPlan("Sell all 1 lot (20) of SENSEX 82000 CE 31 DEC 2026 at the current price (now ₹420.00)");
+        say("EXIT SENSEX");
+        assertPlan("Nothing: There is no active trade in SENSEX");
     }
 }

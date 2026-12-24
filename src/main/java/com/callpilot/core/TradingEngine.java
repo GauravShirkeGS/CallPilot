@@ -65,52 +65,15 @@ public class TradingEngine {
     // ---- Requests from Telegram -------------------------------------------------------------
 
     public synchronized String buy(Command.Buy cmd, String rawMessage, Instant sentAt) {
-        if (stopped) {
-            throw new CallPilotException("New trades are blocked by STOP ALL. Send RESUME first.");
+        Draft d = draft(cmd, sentAt);
+        if (!d.problems().isEmpty()) {
+            throw new CallPilotException(d.problems().get(0));
         }
-        checkFresh(sentAt);
-        checkMarketOpenForEntry();
-        Contract contract = cmd.option() == null ? null : contracts.find(cmd.option(), today());
-        String symbol = contract == null ? cmd.symbol() : contract.tradingSymbol();
-        String name = contract == null ? symbol : contract.fullName();
-        if (live(symbol).isPresent()) {
-            throw new CallPilotException("There is already an active trade in " + name + ".");
-        }
-        if (contract != null && contract.expiry().equals(today()) && !now().toLocalTime().isBefore(settings.lastEntry())) {
-            throw new CallPilotException(name + " expires today, and new trades on it stop at " + settings.lastEntry() + ".");
-        }
-        List<TradeCall> active = calls.stream().filter(TradeCall::isLive).toList();
-        if (settings.maxOpenTrades() > 0 && active.size() >= settings.maxOpenTrades()) {
-            throw new CallPilotException("Only " + settings.maxOpenTrades() + (settings.maxOpenTrades() == 1 ? " trade" : " trades")
-                    + " at a time. Still active: " + active.stream().map(TradeCall::name).collect(Collectors.joining(", ")) + ".");
-        }
-        long used = todays().filter(c -> c.status != TradeCall.Status.CANCELLED).count();
-        if (settings.maxTradesPerDay() > 0 && used >= settings.maxTradesPerDay()) {
-            throw new CallPilotException("Daily limit of " + settings.maxTradesPerDay() + " trades reached.");
-        }
-        BigDecimal budget = settings.riskPerTrade().min(remainingLossLimit());
-        BigDecimal riskPerUnit = cmd.entry().subtract(cmd.stopLoss());
-        BigDecimal capital = capitalLeft(null);
-        if (contract != null) {
-            BigDecimal lot = BigDecimal.valueOf(contract.lotSize());
-            BigDecimal lotCost = cmd.entry().multiply(lot);
-            BigDecimal lotRisk = riskPerUnit.multiply(lot);
-            if (lotCost.compareTo(capital) > 0 || lotRisk.compareTo(budget) > 0) {
-                throw new CallPilotException("One lot of " + name + " is more than the limits allow. 1 lot = "
-                        + contract.lotSize() + " units: costs " + rupees(lotCost) + " and risks " + rupees(lotRisk)
-                        + " before charges. Allowed now: " + rupees(capital.max(BigDecimal.ZERO)) + " capital and "
-                        + rupees(budget.max(BigDecimal.ZERO)) + " risk.");
-            }
-        } else {
-            if (budget.compareTo(riskPerUnit) < 0) {
-                throw new CallPilotException("Not enough risk limit left for this trade. Left today: "
-                        + rupees(remainingLossLimit().max(BigDecimal.ZERO)) + ", needed for one share: " + rupees(riskPerUnit) + ".");
-            }
-            if (cmd.entry().compareTo(capital) > 0) {
-                throw new CallPilotException("One share costs more than the capital allowed for this trade ("
-                        + rupees(capital.max(BigDecimal.ZERO)) + ").");
-            }
-        }
+        Contract contract = d.contract();
+        String symbol = d.symbol();
+        String name = d.name();
+        BigDecimal budget = d.budget();
+        BigDecimal riskPerUnit = d.riskPerUnit();
 
         TradeCall call = new TradeCall();
         call.id = UUID.randomUUID();
@@ -142,6 +105,178 @@ public class TradingEngine {
         }
         return "Accepted. Waiting for " + name + " to trade near " + rupees(call.entry)
                 + " (up to " + settings.entryExpiryMinutes() + " minutes).";
+    }
+
+    /** Everything a BUY would use, and every reason it would be refused now, in the order they are checked. */
+    private record Draft(Contract contract, String symbol, String name, BigDecimal budget, BigDecimal riskPerUnit,
+                         BigDecimal capital, String contractProblem, List<String> problems) {}
+
+    private Draft draft(Command.Buy cmd, Instant sentAt) {
+        List<String> problems = new ArrayList<>();
+        if (stopped) {
+            problems.add("New trades are blocked by STOP ALL. Send RESUME first.");
+        }
+        if (Duration.between(sentAt, clock.instant()).getSeconds() > settings.maxMessageAgeSeconds()) {
+            problems.add("That message is too old, so it was not used. Send it again if it is still valid.");
+        }
+        if (settings.enforceMarketHours() && !(isMarketOpen() && now().toLocalTime().isBefore(settings.lastEntry()))) {
+            problems.add("New trades are only taken on market days from " + settings.marketOpen() + " to " + settings.lastEntry() + ".");
+        }
+        Contract contract = null;
+        String contractProblem = null;
+        if (cmd.option() != null) {
+            try {
+                contract = contracts.find(cmd.option(), today());
+            } catch (CallPilotException e) {
+                contractProblem = e.getMessage();
+                problems.add(contractProblem);
+            }
+        }
+        String symbol = contract != null ? contract.tradingSymbol() : cmd.symbol();
+        String name = contract != null ? contract.fullName() : cmd.symbol();
+        BigDecimal riskPerUnit = cmd.entry().subtract(cmd.stopLoss());
+        BigDecimal budget = settings.riskPerTrade().min(remainingLossLimit());
+        BigDecimal capital = capitalLeft(null);
+        if (cmd.option() != null && contract == null) {
+            return new Draft(null, symbol, name, budget, riskPerUnit, capital, contractProblem, problems);
+        }
+        if (live(symbol).isPresent()) {
+            problems.add("There is already an active trade in " + name + ".");
+        }
+        if (contract != null && contract.expiry().equals(today()) && !now().toLocalTime().isBefore(settings.lastEntry())) {
+            problems.add(name + " expires today, and new trades on it stop at " + settings.lastEntry() + ".");
+        }
+        List<TradeCall> active = calls.stream().filter(TradeCall::isLive).toList();
+        if (settings.maxOpenTrades() > 0 && active.size() >= settings.maxOpenTrades()) {
+            problems.add("Only " + settings.maxOpenTrades() + (settings.maxOpenTrades() == 1 ? " trade" : " trades")
+                    + " at a time. Still active: " + active.stream().map(TradeCall::name).collect(Collectors.joining(", ")) + ".");
+        }
+        long used = todays().filter(c -> c.status != TradeCall.Status.CANCELLED).count();
+        if (settings.maxTradesPerDay() > 0 && used >= settings.maxTradesPerDay()) {
+            problems.add("Daily limit of " + settings.maxTradesPerDay() + " trades reached.");
+        }
+        if (contract != null) {
+            BigDecimal lot = BigDecimal.valueOf(contract.lotSize());
+            BigDecimal lotCost = cmd.entry().multiply(lot);
+            BigDecimal lotRisk = riskPerUnit.multiply(lot);
+            if (lotCost.compareTo(capital) > 0 || lotRisk.compareTo(budget) > 0) {
+                problems.add("One lot of " + name + " is more than the limits allow. 1 lot = "
+                        + contract.lotSize() + " units: costs " + rupees(lotCost) + " and risks " + rupees(lotRisk)
+                        + " before charges. Allowed now: " + rupees(capital.max(BigDecimal.ZERO)) + " capital and "
+                        + rupees(budget.max(BigDecimal.ZERO)) + " risk.");
+            }
+        } else {
+            if (budget.compareTo(riskPerUnit) < 0) {
+                problems.add("Not enough risk limit left for this trade. Left today: "
+                        + rupees(remainingLossLimit().max(BigDecimal.ZERO)) + ", needed for one share: " + rupees(riskPerUnit) + ".");
+            }
+            if (cmd.entry().compareTo(capital) > 0) {
+                problems.add("One share costs more than the capital allowed for this trade ("
+                        + rupees(capital.max(BigDecimal.ZERO)) + ").");
+            }
+        }
+        return new Draft(contract, symbol, name, budget, riskPerUnit, capital, null, problems);
+    }
+
+    /**
+     * What CallPilot will try to do with a command, before it acts. Changes nothing. Used for the PLAN log, so that
+     * every message shows how it was read even when it is then refused.
+     */
+    public synchronized String plan(Command command, Instant sentAt) {
+        try {
+            if (command instanceof Command.Buy b) {
+                return planBuy(b, sentAt);
+            } else if (command instanceof Command.Exit c) {
+                TradeCall call = requireLive(c.symbol());
+                return call.status == TradeCall.Status.WAITING
+                        ? "Cancel " + call.name() + " (not bought yet)."
+                        : "Sell all " + quantityText(call, call.main().openQuantity) + " of " + call.name()
+                        + " at the current price" + priceText(call) + ".";
+            } else if (command instanceof Command.SellHalf c) {
+                TradeCall call = requireLive(c.symbol());
+                Position m = call.main();
+                if (m == null) {
+                    return "Nothing: " + call.name() + " has not been bought yet.";
+                }
+                int half = m.openQuantity / m.lotSize / 2 * m.lotSize;
+                return half == 0 ? "Nothing: only " + quantityText(call, m.openQuantity) + " of " + call.name() + " is open."
+                        : "Sell " + quantityText(call, half) + " of " + call.name() + " at the current price" + priceText(call)
+                        + ", keep " + quantityText(call, m.openQuantity - half) + ".";
+            } else if (command instanceof Command.MoveStop c) {
+                String target = c.symbol() == null ? "the one open trade" : c.symbol();
+                if (c.symbol() != null) {
+                    TradeCall call = requireLive(c.symbol());
+                    target = call.name() + (call.main() == null ? "" : " from " + rupees(call.main().stop));
+                }
+                return "Raise the stop loss of " + target + " to " + rupees(c.price()) + " (only up, and only below the current price).";
+            } else if (command instanceof Command.SetPrice c) {
+                TradeCall call = requireLive(c.symbol());
+                return "Set the simulated " + (call.isOption() ? "premium" : "price") + " of " + call.name() + " to "
+                        + rupees(c.price()) + ", then check entry and exits.";
+            } else if (command instanceof Command.StopAll) {
+                long open = calls.stream().filter(c -> c.status == TradeCall.Status.OPEN).count();
+                long waiting = calls.stream().filter(c -> c.status == TradeCall.Status.WAITING).count();
+                return "Sell " + open + " open and cancel " + waiting + " waiting trades, then block new trades until RESUME.";
+            } else if (command instanceof Command.Resume) {
+                return "Allow new trades again.";
+            } else if (command instanceof Command.Status) {
+                return "Reply with open trades and today's result.";
+            }
+            return "Reply with the help text.";
+        } catch (CallPilotException e) {
+            return "Nothing: " + e.getMessage();
+        }
+    }
+
+    private String planBuy(Command.Buy cmd, Instant sentAt) {
+        Draft d = draft(cmd, sentAt);
+        StringBuilder b = new StringBuilder();
+        Command.OptionSpec o = cmd.option();
+        b.append(o == null ? "BUY stock " + cmd.symbol()
+                : "BUY option " + o.label() + ", expiry " + (o.hasExpiry() ? o.expiryText() : "nearest that has not passed"));
+        b.append("\n  entry ").append(rupees(cmd.entry())).append(cmd.above() ? " (ABOVE: never below it)" : "")
+                .append(", stop loss ").append(rupees(cmd.stopLoss())).append(", target ").append(rupees(cmd.target()));
+        if (o != null) {
+            b.append("\n  contract: ").append(d.contract() == null ? "NOT FOUND - " + d.contractProblem()
+                    : d.contract().fullName() + " · " + d.contract().exchange() + " · lot " + d.contract().lotSize()
+                    + " · token " + d.contract().token());
+        }
+        if (d.contract() != null || o == null) {
+            int lotSize = d.contract() == null ? 1 : d.contract().lotSize();
+            BigDecimal percent = o == null ? settings.entryTolerancePercent() : settings.optionEntryTolerancePercent();
+            BigDecimal tol = cmd.entry().multiply(percent).divide(HUNDRED, 2, RoundingMode.HALF_UP);
+            b.append("\n  buy when the ").append(o == null ? "price" : "premium").append(" is between ")
+                    .append(rupees(cmd.above() ? cmd.entry() : cmd.entry().subtract(tol))).append(" and ")
+                    .append(rupees(cmd.entry().add(tol))).append(" (").append(percent.stripTrailingZeros().toPlainString())
+                    .append("%), within ").append(settings.entryExpiryMinutes()).append(" minutes; not at or below the stop loss");
+            int qty = quantity(lotSize, cmd.entry(), cmd.entry(), cmd.stopLoss(), d.budget(), d.capital());
+            BigDecimal lot = BigDecimal.valueOf(lotSize);
+            if (qty > 0) {
+                b.append("\n  size at the entry: ").append(o == null ? qty + " shares" : (qty / lotSize) + (qty / lotSize == 1 ? " lot" : " lots") + " (" + qty + ")")
+                        .append(", cost ").append(rupees(cmd.entry().multiply(BigDecimal.valueOf(qty))))
+                        .append(", risk ").append(rupees(d.riskPerUnit().multiply(BigDecimal.valueOf(qty)))).append(" before charges");
+            } else {
+                b.append("\n  size: NONE - one ").append(o == null ? "share" : "lot").append(" costs ")
+                        .append(rupees(cmd.entry().multiply(lot))).append(" and risks ").append(rupees(d.riskPerUnit().multiply(lot)));
+            }
+            b.append(" (allowed now: ").append(rupees(d.capital().max(BigDecimal.ZERO))).append(" capital, ")
+                    .append(rupees(d.budget().max(BigDecimal.ZERO))).append(" risk)");
+            ExitRule rule = cmd.rule() != null ? cmd.rule() : settings.defaultExitRule();
+            BigDecimal trail = cmd.trail() != null ? cmd.trail() : d.riskPerUnit();
+            b.append("\n  exit: ").append(rule.label);
+            if (rule == ExitRule.HALF_TRAIL) {
+                int lots = qty / lotSize;
+                b.append(" - stop to ").append(rupees(cmd.entry())).append(" at ").append(rupees(cmd.entry().add(d.riskPerUnit())))
+                        .append("; at ").append(rupees(cmd.target())).append(lots == 1 ? " nothing is sold (1 lot)" : " sell half")
+                        .append(", then trail ").append(rupees(trail)).append(" below the high");
+            }
+        }
+        b.append(d.problems().isEmpty() ? "\n  checks: all pass now" : "\n  WILL BE REFUSED: " + String.join(" / ", d.problems()));
+        return b.toString();
+    }
+
+    private String priceText(TradeCall call) {
+        return prices.latest(call.symbol).map(p -> " (now " + rupees(p) + ")").orElse(" (no price now)");
     }
 
     public synchronized String exit(String ref) {
@@ -273,6 +408,15 @@ public class TradingEngine {
         return names;
     }
 
+    /** Like isPartlySold, but false instead of an error when the trade cannot be found. */
+    public synchronized boolean isPartlySoldSafe(String ref) {
+        try {
+            return isPartlySold(ref);
+        } catch (CallPilotException e) {
+            return false;
+        }
+    }
+
     public synchronized boolean isPartlySold(String ref) {
         Position main = requireLive(ref).main();
         return main != null && main.openQuantity < main.quantity;
@@ -373,11 +517,19 @@ public class TradingEngine {
      * The larger of entry and price is used for the risk, which keeps the quantity sensible just above the stop.
      */
     private int quantity(TradeCall call, BigDecimal price, BigDecimal capital) {
-        BigDecimal lot = BigDecimal.valueOf(call.lotSize());
-        BigDecimal riskPerUnit = price.max(call.entry).subtract(call.stopLoss);
-        BigDecimal lots = call.riskBudget.divide(riskPerUnit.multiply(lot), 0, RoundingMode.DOWN)
+        return quantity(call.lotSize(), call.entry, price, call.stopLoss, call.riskBudget, capital);
+    }
+
+    private static int quantity(int lotSize, BigDecimal entry, BigDecimal price, BigDecimal stopLoss,
+                                BigDecimal riskBudget, BigDecimal capital) {
+        BigDecimal lot = BigDecimal.valueOf(lotSize);
+        BigDecimal riskPerUnit = price.max(entry).subtract(stopLoss);
+        if (riskPerUnit.signum() <= 0 || riskBudget.signum() <= 0) {
+            return 0;
+        }
+        BigDecimal lots = riskBudget.divide(riskPerUnit.multiply(lot), 0, RoundingMode.DOWN)
                 .min(capital.max(BigDecimal.ZERO).divide(price.multiply(lot), 0, RoundingMode.DOWN));
-        return lots.max(BigDecimal.ZERO).intValue() * call.lotSize();
+        return lots.max(BigDecimal.ZERO).intValue() * lotSize;
     }
 
     private static String quantityText(TradeCall call, int qty) {
@@ -490,13 +642,6 @@ public class TradingEngine {
     private void checkFresh(Instant sentAt) {
         if (Duration.between(sentAt, clock.instant()).getSeconds() > settings.maxMessageAgeSeconds()) {
             throw new CallPilotException("That message is too old, so it was not used. Send it again if it is still valid.");
-        }
-    }
-
-    private void checkMarketOpenForEntry() {
-        if (settings.enforceMarketHours() && !(isMarketOpen() && now().toLocalTime().isBefore(settings.lastEntry()))) {
-            throw new CallPilotException("New trades are only taken on market days from " + settings.marketOpen()
-                    + " to " + settings.lastEntry() + ".");
         }
     }
 

@@ -16,9 +16,33 @@ public class ChannelHandler {
         this.notifier = notifier;
     }
 
+    /** What will be done with a post, before anything is done. */
+    private String plan(String kind, Result result, Instant postedAt) {
+        if (result instanceof Result.Ignored) {
+            return "Not a call and not about an open trade. Nothing will be done.";
+        }
+        if (kind.equals("EDIT")) {
+            return "Edited posts never change a trade. You will only be told about it.";
+        }
+        if (result instanceof Result.Call r) {
+            return engine.plan(r.buy(), postedAt);
+        } else if (result instanceof Result.ExitAll r) {
+            return engine.plan(new Command.Exit(r.symbol()), postedAt);
+        } else if (result instanceof Result.BookHalf r) {
+            return engine.isPartlySoldSafe(r.symbol()) ? "Nothing: part of " + r.symbol() + " was already sold."
+                    : engine.plan(new Command.SellHalf(r.symbol()), postedAt);
+        } else if (result instanceof Result.Mention r) {
+            return "About the open trade " + r.symbol() + ", but not a clear instruction. It will be forwarded to you with Sell buttons.";
+        } else if (result instanceof Result.Refused r) {
+            return "Looks like a call but is not clear enough: " + r.why() + ". Nothing will be done.";
+        }
+        return "Nothing.";
+    }
+
     public void onPost(String kind, String text, Instant postedAt) {
         Map<String, UUID> live = engine.liveCalls();
         Result result = parser.parse(text, live.keySet());
+        Plan.log(kind.equals("EDIT") ? "edited channel post" : "channel post", text, plan(kind, result, postedAt));
         if (kind.equals("EDIT")) {
             // Edits never change a trade: the price has moved on and the change may be a correction of any kind.
             if (!(result instanceof Result.Ignored)) {

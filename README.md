@@ -111,6 +111,13 @@ are both running, new posts are traded on paper, for example `BUY TATASTEEL ABOV
 - Other posts about an open trade are forwarded to you with Sell now / Sell half buttons.
 - Edited, deleted and older posts never change or start a trade. Option and futures calls are refused.
 
+## See how a message was read (PLAN log)
+
+Every bot message and channel post first writes a `PLAN for ...` entry to the console: how it was read (stock or
+option, contract and expiry, entry, stop loss, target), the buy window, the size and cost, the exit plan, and either
+"checks: all pass now" or "WILL BE REFUSED: <reason>". Nothing is changed by the plan itself; the action runs right
+after it. Send different messages and compare the PLAN with what you meant.
+
 ## How it decides
 
 - **Buy:** only within 0.3% of ENTRY for stocks and 1% for options. Otherwise it waits up to 30 minutes, then gives up.
