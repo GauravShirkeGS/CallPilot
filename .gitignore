@@ -1,0 +1,14 @@
+target/
+.idea/
+*.iml
+
+# Secrets and local data (anywhere in the project)
+.env
+*.session
+*.session-journal
+.venv/
+posts.txt
+__pycache__/
+
+# Eclipse workspace
+.metadata/

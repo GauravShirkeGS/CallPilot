@@ -1,0 +1,308 @@
+package com.callpilot.core;
+
+import static org.junit.jupiter.api.Assertions.assertEquals;
+import static org.junit.jupiter.api.Assertions.assertFalse;
+import static org.junit.jupiter.api.Assertions.assertNull;
+import static org.junit.jupiter.api.Assertions.assertTrue;
+
+import java.math.BigDecimal;
+import java.time.Clock;
+import java.time.Instant;
+import java.time.LocalDate;
+import java.time.LocalTime;
+import java.time.ZoneId;
+import java.time.ZonedDateTime;
+import java.util.ArrayList;
+import java.util.HashMap;
+import java.util.List;
+import java.util.Map;
+import java.util.Optional;
+import java.util.Set;
+import org.junit.jupiter.api.BeforeEach;
+import org.junit.jupiter.api.Test;
+
+class TradingEngineTest {
+    private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
+    private static final String CALL = "BUY TATASTEEL\nENTRY 150\nSL 146\nTARGET 158";
+
+    /** A Monday at 10:00. */
+    private Instant now = ZonedDateTime.of(2026, 12, 21, 10, 0, 0, 0, IST).toInstant();
+    private final Map<String, BigDecimal> market = new HashMap<>();
+    private final List<String> sent = new ArrayList<>();
+    private final MemoryStore store = new MemoryStore();
+    private TradingEngine engine;
+    private CommandHandler handler;
+
+    @BeforeEach
+    void setUp() {
+        restart();
+        market.put("TATASTEEL", new BigDecimal("150"));
+    }
+
+    private void restart() {
+        Settings settings = new Settings(bd("500"), bd("1500"), 3, bd("25000"), bd("0.3"), 30, 60,
+                ExitRule.HALF_TRAIL, true, LocalTime.of(9, 15), LocalTime.of(15, 0), LocalTime.of(15, 10),
+                Set.of(LocalDate.of(2026, 12, 25)));
+        PriceFeed feed = new PriceFeed() {
+            public void watch(String s, BigDecimal reference) {}
+            public void unwatch(String s) {}
+            public Optional<BigDecimal> latest(String s) { return Optional.ofNullable(market.get(s)); }
+            public boolean simulated() { return false; }
+        };
+        Clock clock = new Clock() {
+            public ZoneId getZone() { return IST; }
+            public Clock withZone(ZoneId z) { return this; }
+            public Instant instant() { return now; }
+        };
+        engine = new TradingEngine(settings, feed, store, (text, id) -> sent.add(text), clock);
+        engine.start();
+        handler = new CommandHandler(engine);
+    }
+
+    private static BigDecimal bd(String s) {
+        return new BigDecimal(s);
+    }
+
+    private String say(String text) {
+        return handler.handle(text, now);
+    }
+
+    private void price(String... values) {
+        for (String v : values) {
+            market.put("TATASTEEL", bd(v));
+            engine.onPrices();
+        }
+    }
+
+    private TradeCall call() {
+        return store.saved.get(store.saved.size() - 1);
+    }
+
+    private BigDecimal gross(ExitRule rule) {
+        return call().positions.stream().filter(p -> !p.main && p.rule == rule).findFirst().orElseThrow().gross;
+    }
+
+    private void assertMoney(String expected, BigDecimal actual) {
+        assertEquals(0, bd(expected).compareTo(actual), "expected " + expected + " but was " + actual);
+    }
+
+    @Test
+    void quantityComesFromTheRiskLimit() {
+        assertEquals("Accepted.", say(CALL));
+        assertEquals(125, call().main().quantity);
+        assertEquals(5, call().positions.size());
+    }
+
+    @Test
+    void chargesMatchTheWorkedExample() {
+        BigDecimal total = Charges.buy(bd("150"), 125).add(Charges.sell(bd("158"), 125));
+        assertTrue(total.subtract(bd("20.5")).abs().compareTo(bd("0.5")) < 0, total.toString());
+    }
+
+    @Test
+    void straightFallLosesTheRiskAmountOnEveryRule() {
+        say(CALL);
+        price("148", "146");
+        for (ExitRule r : ExitRule.values()) {
+            assertMoney("-500", gross(r));
+        }
+        assertEquals(TradeCall.Status.CLOSED, call().status);
+    }
+
+    @Test
+    void gapThroughTheStopFillsAtTheWorsePrice() {
+        say(CALL);
+        price("140");
+        assertMoney("-1250", call().main().gross);
+    }
+
+    @Test
+    void breakEvenAfterReaching155() {
+        say(CALL);
+        price("155", "150");
+        assertMoney("0", gross(ExitRule.HALF_TRAIL));
+        assertTrue(gross(ExitRule.FULL).signum() == 0, "FULL is still open");
+        price("146");
+        assertMoney("-500", gross(ExitRule.FULL));
+    }
+
+    @Test
+    void reachesTargetThenFalls() {
+        say(CALL);
+        price("158", "154");
+        assertMoney("1000", gross(ExitRule.FULL));
+        assertMoney("748", gross(ExitRule.HALF_TRAIL)); // 62 x 8 + 63 x 4
+    }
+
+    @Test
+    void bigRunIsTrailed() {
+        say(CALL);
+        price("158", "164", "170", "166");
+        assertMoney("1504", gross(ExitRule.HALF_TRAIL)); // 62 x 8 + 63 x 16
+        assertMoney("2000", gross(ExitRule.TRAIL));
+    }
+
+    @Test
+    void manualExitLeavesTheOtherRulesRunning() {
+        say(CALL);
+        price("153");
+        say("EXIT TATASTEEL");
+        assertMoney("375", call().main().gross);
+        assertMoney("375", gross(ExitRule.MANUAL));
+        price("158");
+        assertMoney("1000", gross(ExitRule.FULL));
+        assertMoney("375", call().main().gross);
+    }
+
+    @Test
+    void sellHalfThenTargetDoesNotSellTwice() {
+        say(CALL);
+        price("153");
+        say("HALF TATASTEEL");
+        assertEquals(63, call().main().openQuantity);
+        price("158");
+        assertEquals(63, call().main().openQuantity);
+        price("154");
+        assertFalse(call().main().isOpen());
+    }
+
+    @Test
+    void waitsWhenThePriceIsFarAndExpires() {
+        market.put("TATASTEEL", bd("152"));
+        assertTrue(say(CALL).contains("Waiting"));
+        assertNull(call().main());
+        now = now.plusSeconds(30 * 60);
+        price("150");
+        assertEquals(TradeCall.Status.CANCELLED, call().status);
+    }
+
+    @Test
+    void waitsForBreakoutFromBelow() {
+        market.put("TATASTEEL", bd("148"));
+        say(CALL);
+        assertNull(call().main());
+        price("149.80");
+        assertEquals(TradeCall.Status.OPEN, call().status);
+        assertEquals(125, call().main().quantity);
+    }
+
+    @Test
+    void channelCallAboveNeverFillsBelowEntry() {
+        ChannelHandler channel = new ChannelHandler(engine, (text, id) -> sent.add(text));
+        market.put("TATASTEEL", bd("149.90"));
+        channel.onPost("NEW", "BUY TATASTEEL ABOVE 150 SL 146 TGT 158/165", now);
+        assertNull(call().main());
+        price("150.10");
+        assertMoney("150.10", call().main().buyPrice);
+        channel.onPost("EDIT", "BUY TATASTEEL ABOVE 150 SL 147 TGT 158/165", now);
+        assertMoney("146", call().main().stop);
+        channel.onPost("NEW", "TATASTEEL book half", now);
+        channel.onPost("NEW", "TATASTEEL book half", now);
+        assertEquals(61, call().main().openQuantity);
+        channel.onPost("NEW", "EXIT TATASTEEL", now);
+        assertEquals(TradeCall.Status.CLOSED, call().status);
+        channel.onPost("NEW", "BUY TATASTEEL ABOVE 150 SL 146 TGT 158", now.minusSeconds(61));
+        assertTrue(sent.get(sent.size() - 1).contains("too old"));
+    }
+
+    @Test
+    void notBoughtAtOrBelowTheStop() {
+        market.put("TATASTEEL", bd("146"));
+        assertTrue(say(CALL).contains("not bought"));
+        assertEquals(TradeCall.Status.CANCELLED, call().status);
+    }
+
+    @Test
+    void dailyLossIncludesOpenRiskAndCharges() {
+        for (String s : List.of("AAA", "BBB", "CCC", "DDD")) {
+            market.put(s, bd("150"));
+        }
+        say(CALL.replace("TATASTEEL", "AAA"));
+        market.put("AAA", bd("146"));
+        engine.onPrices();
+        say(CALL.replace("TATASTEEL", "BBB"));
+        say(CALL.replace("TATASTEEL", "CCC"));
+        // Limit left: 1500 - 520 (loss with charges) - 508 (open risk + buy charges) = 472, so the third trade gets a smaller size.
+        assertEquals(118, call().main().quantity);
+        assertTrue(say(CALL.replace("TATASTEEL", "DDD")).contains("Daily limit"));
+    }
+
+    @Test
+    void lossLimitBlocksAfterABigGap() {
+        say(CALL);
+        price("130");
+        market.put("BBB", bd("150"));
+        assertTrue(say(CALL.replace("TATASTEEL", "BBB")).contains("Not enough risk limit"));
+    }
+
+    @Test
+    void duplicateOldAndOutOfHoursCallsAreRefused() {
+        say(CALL);
+        assertTrue(say(CALL).contains("already an active trade"));
+        assertTrue(handler.handle(CALL.replace("TATASTEEL", "BBB"), now.minusSeconds(61)).contains("too old"));
+        now = ZonedDateTime.of(2026, 12, 21, 15, 0, 0, 0, IST).toInstant();
+        assertTrue(say(CALL.replace("TATASTEEL", "BBB")).contains("only taken on market days"));
+        now = ZonedDateTime.of(2026, 12, 25, 11, 0, 0, 0, IST).toInstant();
+        assertTrue(say(CALL.replace("TATASTEEL", "BBB")).contains("only taken on market days"));
+    }
+
+    @Test
+    void stopOnlyMovesUpAndNotAbovePrice() {
+        say(CALL);
+        price("152");
+        assertTrue(say("SL 145").contains("only move up"));
+        assertTrue(say("SL 153").contains("above the current price"));
+        assertTrue(say("SL 149").contains("149.00"));
+        price("149");
+        assertMoney("-125", call().main().gross);
+        assertTrue(call().positions.stream().anyMatch(p -> p.rule == ExitRule.FULL && p.isOpen()));
+    }
+
+    @Test
+    void squareOffClosesEverything() {
+        say(CALL);
+        now = ZonedDateTime.of(2026, 12, 21, 15, 10, 0, 0, IST).toInstant();
+        price("151");
+        assertFalse(call().needsPrices());
+        assertMoney("125", call().main().gross);
+    }
+
+    @Test
+    void stopAllClosesBlocksAndSurvivesRestart() {
+        say(CALL);
+        assertTrue(say("STOP ALL").contains("Closed 1"));
+        restart();
+        assertTrue(say(CALL).contains("blocked by STOP ALL"));
+        say("RESUME");
+        assertEquals("Accepted.", say(CALL));
+    }
+
+    @Test
+    void openTradeSurvivesRestart() {
+        say(CALL);
+        price("155");
+        restart();
+        price("150");
+        assertFalse(call().main().isOpen());
+        assertMoney("0", call().main().gross);
+    }
+
+    @Test
+    void buyFillsWithinMilliseconds() {
+        long start = System.nanoTime();
+        say(CALL);
+        assertTrue(System.nanoTime() - start < 200_000_000L);
+        assertEquals(TradeCall.Status.OPEN, call().status);
+    }
+
+    static class MemoryStore implements Store {
+        final List<TradeCall> saved = new ArrayList<>();
+        boolean stopped;
+
+        public void save(TradeCall c) { if (!saved.contains(c)) saved.add(c); }
+        public List<TradeCall> loadCurrent(LocalDate today) { return List.copyOf(saved); }
+        public boolean isStopped() { return stopped; }
+        public void setStopped(boolean s) { stopped = s; }
+        public List<RuleResult> ruleResults() { return List.of(); }
+    }
+}

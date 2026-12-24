@@ -1,0 +1,32 @@
+spring:
+  application:
+    name: callpilot
+  datasource:
+    url: ${DB_URL:jdbc:postgresql://localhost:5432/callpilot}
+    username: ${DB_USER:callpilot}
+    password: ${DB_PASSWORD:callpilot}
+
+server:
+  port: 8080
+  address: 127.0.0.1   # the dashboard has no login, so keep it on this computer only
+
+callpilot:
+  risk-per-trade: ${RISK_PER_TRADE:500}
+  max-daily-loss: ${MAX_DAILY_LOSS:1500}
+  max-trades-per-day: ${MAX_TRADES_PER_DAY:3}
+  max-capital-per-trade: ${MAX_CAPITAL_PER_TRADE:25000}
+  entry-tolerance-percent: 0.3     # buy only within this distance of ENTRY
+  entry-expiry-minutes: 30         # give up if the price does not come near ENTRY
+  max-message-age-seconds: 60      # ignore old BUY messages, for example after a restart
+  default-exit-rule: HALF_TRAIL    # FULL, HALF_TRAIL, TRAIL or MANUAL
+  # Off so you can try simulated prices at any time. Turn on before using real prices.
+  enforce-market-hours: ${ENFORCE_MARKET_HOURS:false}
+  market-open: "09:15"
+  last-entry: "15:00"
+  square-off: "15:10"
+  holidays: ["2026-12-25"]         # add the NSE holiday list for 2027
+  simulated-step-percent: 0.15     # size of the random price moves, per second
+  telegram:
+    api-url: https://api.telegram.org
+    token: ${TELEGRAM_BOT_TOKEN:}
+    allowed-ids: ${TELEGRAM_ALLOWED_IDS:}
