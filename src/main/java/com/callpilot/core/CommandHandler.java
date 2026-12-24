@@ -20,6 +20,14 @@ public class CommandHandler {
             RESUME - allow new trades again
             PRICE TATASTEEL 155 - set a price (simulation only)
 
+            OPTIONS (buying CE or PE only, prices are premiums)
+            BUY SENSEX 82000 CE ABOVE 420 SL 380 TGT 500
+            Add a date after CE/PE for another expiry: ... CE 7 JAN ...
+            Without a date the nearest expiry is used.
+            EXIT SENSEX / HALF SENSEX / SL SENSEX 400 - when one SENSEX trade is open
+            EXIT SENSEX 82000 CE - name the option exactly
+            PRICE SENSEX 450 - set the premium (simulation only)
+
             Edited messages are ignored. Send a new one.""";
 
     private final MessageParser parser = new MessageParser();
@@ -31,7 +39,14 @@ public class CommandHandler {
 
     public String handle(String text, Instant sentAt) {
         try {
-            Command command = parser.parse(text);
+            Command command;
+            try {
+                command = parser.parse(text);
+            } catch (CallPilotException e) {
+                Plan.log("bot message", text, "not understood - " + e.getMessage() + " Nothing will be done.");
+                throw e;
+            }
+            Plan.log("bot message", text, engine.plan(command, sentAt));
             if (command instanceof Command.Buy c) {
                 return engine.buy(c, text, sentAt);
             } else if (command instanceof Command.Exit c) {

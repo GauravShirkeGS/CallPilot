@@ -2,6 +2,7 @@ package com.callpilot.core;
 
 import java.math.BigDecimal;
 import java.time.Instant;
+import java.time.LocalDate;
 import java.util.UUID;
 
 /**
@@ -12,6 +13,9 @@ public class Position {
     public UUID id;
     public boolean main;
     public ExitRule rule;
+    /** Every quantity here is a whole number of lots. 1 for a stock. */
+    public int lotSize = 1;
+    public Charges.Kind chargeKind = Charges.Kind.EQUITY;
     public int quantity;
     public int openQuantity;
     public BigDecimal buyPrice;
@@ -29,7 +33,17 @@ public class Position {
 
     public static Position open(boolean main, ExitRule rule, int qty, BigDecimal price, BigDecimal stop,
                                 BigDecimal target, BigDecimal trail) {
+        return open(main, rule, qty, price, stop, target, trail, 1, Charges.Kind.EQUITY, LocalDate.now(Charges.IST));
+    }
+
+    public static Position open(boolean main, ExitRule rule, int qty, BigDecimal price, BigDecimal stop,
+                                BigDecimal target, BigDecimal trail, int lotSize, Charges.Kind kind, LocalDate day) {
+        if (lotSize < 1 || qty % lotSize != 0) {
+            throw new IllegalArgumentException("quantity " + qty + " is not a whole number of lots of " + lotSize);
+        }
         Position p = new Position();
+        p.lotSize = lotSize;
+        p.chargeKind = kind;
         p.id = UUID.randomUUID();
         p.main = main;
         p.rule = rule;
@@ -41,7 +55,7 @@ public class Position {
         p.target = target;
         p.trail = trail;
         p.high = price;
-        p.charges = Charges.buy(price, qty);
+        p.charges = Charges.buy(kind, price, qty, day);
         return p;
     }
 
@@ -57,6 +71,10 @@ public class Position {
     /** What would be lost from here if the stop is hit, before charges and price gaps. */
     public BigDecimal openRisk() {
         return buyPrice.subtract(stop).max(BigDecimal.ZERO).multiply(BigDecimal.valueOf(openQuantity));
+    }
+
+    public int lots() {
+        return quantity / lotSize;
     }
 
     /** Applies one price. Returns a description of what happened, or null. */
@@ -88,7 +106,8 @@ public class Position {
                 }
                 if (targetReached && !halfBooked) {
                     halfBooked = true;
-                    int half = quantity / 2;
+                    // Whole lots only. With one lot nothing is sold here and the full lot is trailed.
+                    int half = quantity / lotSize / 2 * lotSize;
                     // If half was already sold by hand, only the trailing starts here.
                     if (half > 0 && openQuantity == quantity) {
                         sell(half, target, "Target", now);
@@ -112,7 +131,7 @@ public class Position {
 
     public void sell(int qty, BigDecimal price, String reason, Instant now) {
         gross = gross.add(price.subtract(buyPrice).multiply(BigDecimal.valueOf(qty)));
-        charges = charges.add(Charges.sell(price, qty));
+        charges = charges.add(Charges.sell(chargeKind, price, qty, LocalDate.ofInstant(now, Charges.IST)));
         openQuantity -= qty;
         if (openQuantity == 0) {
             exitReason = reason;

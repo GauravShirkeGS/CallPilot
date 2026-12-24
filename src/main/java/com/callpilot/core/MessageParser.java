@@ -18,14 +18,27 @@ public final class MessageParser {
             throw new CallPilotException("Empty message.");
         }
         String first = t[0].toUpperCase(Locale.ROOT);
+        if (first.equals("BUY") && OptionPostParser.isOption(text)) {
+            try {
+                return new OptionPostParser().parse(text);
+            } catch (CallPilotException e) {
+                throw new CallPilotException("Option call not accepted: " + e.getMessage() + ". Nothing was done.");
+            }
+        }
+        boolean option = t.length >= 4 && isOptionType(t[3]);
         return switch (first) {
             case "BUY" -> buy(t);
-            case "EXIT" -> new Command.Exit(symbol(only(t, 2, "EXIT TATASTEEL")[1]));
-            case "HALF" -> new Command.SellHalf(symbol(only(t, 2, "HALF TATASTEEL")[1]));
+            case "EXIT" -> new Command.Exit(option ? contract(only(t, 4, "EXIT SENSEX 82000 CE"))
+                    : symbol(only(t, 2, "EXIT TATASTEEL")[1]));
+            case "HALF" -> new Command.SellHalf(option ? contract(only(t, 4, "HALF SENSEX 82000 CE"))
+                    : symbol(only(t, 2, "HALF TATASTEEL")[1]));
             case "SL" -> t.length == 2
                     ? new Command.MoveStop(null, number(t[1], "SL"))
+                    : option ? new Command.MoveStop(contract(only(t, 5, "SL SENSEX 82000 CE 400")), number(t[4], "SL"))
                     : new Command.MoveStop(symbol(only(t, 3, "SL TATASTEEL 149")[1]), number(t[2], "SL"));
-            case "PRICE" -> new Command.SetPrice(symbol(only(t, 3, "PRICE TATASTEEL 155")[1]), number(t[2], "PRICE"));
+            case "PRICE" -> option
+                    ? new Command.SetPrice(contract(only(t, 5, "PRICE SENSEX 82000 CE 450")), number(t[4], "PRICE"))
+                    : new Command.SetPrice(symbol(only(t, 3, "PRICE TATASTEEL 155")[1]), number(t[2], "PRICE"));
             case "STOP" -> {
                 if (t.length != 2 || !t[1].equalsIgnoreCase("ALL")) {
                     throw new CallPilotException("Send STOP ALL to sell everything and block new trades.");
@@ -99,6 +112,16 @@ public final class MessageParser {
             throw new CallPilotException("The target must be above the entry price.");
         }
         return new Command.Buy(symbol, entry, sl, target, rule, trail, reason, false);
+    }
+
+    private static boolean isOptionType(String s) {
+        return s.equalsIgnoreCase("CE") || s.equalsIgnoreCase("PE");
+    }
+
+    /** "SENSEX 82000 CE" from the words after the command. */
+    private static String contract(String[] t) {
+        BigDecimal strike = number(t[2], "Strike");
+        return symbol(t[1]) + " " + strike.stripTrailingZeros().toPlainString() + " " + t[3].toUpperCase(Locale.ROOT);
     }
 
     private static String[] only(String[] t, int count, String example) {

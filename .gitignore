@@ -12,3 +12,10 @@ __pycache__/
 
 # Eclipse workspace
 .metadata/
+
+# Local only
+config/
+data/
+.project
+.classpath
+.settings/

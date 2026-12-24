@@ -1,6 +1,8 @@
 package com.callpilot.app;
 
+import com.callpilot.core.Contract;
 import com.callpilot.core.ExitRule;
+import com.callpilot.core.OptionType;
 import com.callpilot.core.Position;
 import com.callpilot.core.Store;
 import com.callpilot.core.TradeCall;
@@ -26,23 +28,29 @@ public class JdbcStore implements Store {
 
     @Override
     public void save(TradeCall c) {
+        Contract o = c.contract;
         tx.execute(status -> {
             jdbc.update("""
                     INSERT INTO trade_call (id, trade_date, symbol, entry, stop_loss, target, exit_rule, trail, reason,
-                                            raw_message, risk_budget, status, note, last_price, created_at, entry_above)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                            raw_message, risk_budget, status, note, last_price, created_at, entry_above,
+                                            instrument, underlying, strike, option_type, expiry, lot_size, exchange, token)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (id) DO UPDATE
                     SET status = EXCLUDED.status, note = EXCLUDED.note, last_price = EXCLUDED.last_price""",
                     c.id, Date.valueOf(c.tradeDate), c.symbol, c.entry, c.stopLoss, c.target, c.rule.name(), c.trail, c.reason,
-                    c.rawMessage, c.riskBudget, c.status.name(), c.note, c.lastPrice, Timestamp.from(c.createdAt), c.entryAbove);
+                    c.rawMessage, c.riskBudget, c.status.name(), c.note, c.lastPrice, Timestamp.from(c.createdAt), c.entryAbove,
+                    o == null ? "EQ" : "OPT", o == null ? null : o.underlying(), o == null ? null : o.strike(),
+                    o == null ? null : o.type().name(), o == null ? null : Date.valueOf(o.expiry()), c.lotSize(),
+                    o == null ? null : o.exchange(), o == null ? null : o.token());
             List<Object[]> rows = c.positions.stream().map(p -> new Object[] {
                     p.id, c.id, p.main, p.rule.name(), p.quantity, p.openQuantity, p.buyPrice, p.initialStop, p.stop,
                     p.target, p.trail, p.high, p.halfBooked, p.gross, p.charges, p.exitReason,
-                    p.closedAt == null ? null : Timestamp.from(p.closedAt)}).toList();
+                    p.closedAt == null ? null : Timestamp.from(p.closedAt), p.lotSize}).toList();
             jdbc.batchUpdate("""
                     INSERT INTO position (id, call_id, is_main, exit_rule, quantity, open_quantity, buy_price, initial_stop,
-                                          stop, target, trail, high, half_booked, gross, charges, exit_reason, closed_at)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                          stop, target, trail, high, half_booked, gross, charges, exit_reason, closed_at,
+                                          lot_size)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (id) DO UPDATE
                     SET open_quantity = EXCLUDED.open_quantity, stop = EXCLUDED.stop, high = EXCLUDED.high,
                         half_booked = EXCLUDED.half_booked, gross = EXCLUDED.gross, charges = EXCLUDED.charges,
@@ -61,6 +69,7 @@ public class JdbcStore implements Store {
         for (TradeCall c : calls) {
             c.positions.addAll(jdbc.query("SELECT * FROM position WHERE call_id = ? ORDER BY is_main DESC, exit_rule",
                     (rs, i) -> position(rs), c.id));
+            c.positions.forEach(p -> p.chargeKind = c.chargeKind());
         }
         return calls;
     }
@@ -142,6 +151,11 @@ public class JdbcStore implements Store {
         c.note = rs.getString("note");
         c.lastPrice = rs.getBigDecimal("last_price");
         c.createdAt = rs.getTimestamp("created_at").toInstant();
+        if (rs.getString("instrument").equals("OPT")) {
+            c.contract = new Contract(rs.getString("underlying"), rs.getBigDecimal("strike"),
+                    OptionType.valueOf(rs.getString("option_type")), rs.getDate("expiry").toLocalDate(),
+                    rs.getInt("lot_size"), rs.getString("exchange"), rs.getString("token"), c.symbol);
+        }
         return c;
     }
 
@@ -150,6 +164,7 @@ public class JdbcStore implements Store {
         p.id = rs.getObject("id", UUID.class);
         p.main = rs.getBoolean("is_main");
         p.rule = ExitRule.valueOf(rs.getString("exit_rule"));
+        p.lotSize = rs.getInt("lot_size");
         p.quantity = rs.getInt("quantity");
         p.openQuantity = rs.getInt("open_quantity");
         p.buyPrice = rs.getBigDecimal("buy_price");

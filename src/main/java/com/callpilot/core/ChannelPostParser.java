@@ -11,6 +11,7 @@ import java.util.regex.Pattern;
 /**
  * Reads posts such as "BUY TATASTEEL ABOVE 150 SL 146 TGT 158 / 165". A post is only traded when every word and
  * number in it is understood; otherwise it is refused with a reason. The first target is used.
+ * Posts that name a CE or PE are read by {@link OptionPostParser}.
  */
 public final class ChannelPostParser {
     public sealed interface Result {
@@ -49,6 +50,9 @@ public final class ChannelPostParser {
         }
         if (t.contains("BUY") && t.stream().anyMatch(s -> NUMBER.matcher(s).matches())) {
             try {
+                if (OptionPostParser.isOption(text)) {
+                    return new Result.Call(new OptionPostParser().parse(text));
+                }
                 return new Result.Call(buy(t, text));
             } catch (CallPilotException e) {
                 return new Result.Refused(e.getMessage());
@@ -60,7 +64,8 @@ public final class ChannelPostParser {
         }
         String symbol = named.get(0);
         if (t.stream().noneMatch(UNCERTAIN::contains)) {
-            if (t.size() == 2 && t.get(0).equals("EXIT")) {
+            // "EXIT SENSEX" or "Sensex exit". For options the engine acts only when exactly one such trade is open.
+            if (t.size() == 2 && t.contains("EXIT")) {
                 return new Result.ExitAll(symbol);
             }
             if (clean.matches("(?s).*\\bBOOK\\s+(HALF|PARTIAL)\\b.*")) {
@@ -73,7 +78,7 @@ public final class ChannelPostParser {
     private static Command.Buy buy(List<String> t, String text) {
         for (String s : t) {
             if (NOT_STOCKS.contains(s)) {
-                throw new CallPilotException("options, futures and index calls are not supported yet");
+                throw new CallPilotException("futures and index calls without CE or PE are not supported");
             }
         }
         int i = 0;

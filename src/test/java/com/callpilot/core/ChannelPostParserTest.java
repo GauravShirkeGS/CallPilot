@@ -35,8 +35,8 @@ class ChannelPostParserTest {
     @Test
     void refusesUnclearCalls() {
         for (String s : new String[] {
-                "BUY NIFTY 24500 CE ABOVE 120 SL 100 TGT 150",
-                "BUY SBIN 800 CE ABOVE 12 SL 8 TGT 20",
+                "BUY NIFTY 24500 FUT ABOVE 120 SL 100 TGT 150",
+                "BUY NIFTY ABOVE 24500 SL 24400 TGT 24700",
                 "BUY TATASTEEL ABOVE 150 TGT 158",
                 "BUY TATASTEEL ABOVE 150-152 SL 146 TGT 158",
                 "DON'T BUY TATASTEEL ABOVE 150 SL 146 TGT 158",

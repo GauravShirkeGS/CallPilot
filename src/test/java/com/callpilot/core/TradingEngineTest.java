@@ -42,7 +42,7 @@ class TradingEngineTest {
     private void restart() {
         Settings settings = new Settings(bd("500"), bd("1500"), 3, bd("25000"), bd("0.3"), 30, 60,
                 ExitRule.HALF_TRAIL, true, LocalTime.of(9, 15), LocalTime.of(15, 0), LocalTime.of(15, 10),
-                Set.of(LocalDate.of(2026, 12, 25)));
+                Set.of(LocalDate.of(2026, 12, 25)), bd("1000000"), 0, bd("1.0"));
         PriceFeed feed = new PriceFeed() {
             public void watch(String s, BigDecimal reference) {}
             public void unwatch(String s) {}
