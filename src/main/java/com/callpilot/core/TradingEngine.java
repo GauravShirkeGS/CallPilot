@@ -941,45 +941,34 @@ public class TradingEngine {
 
     // ---- Dashboard --------------------------------------------------------------------------
 
-    public record RuleStats(ExitRule rule, int trades, int wins, BigDecimal net, BigDecimal averageLoss, int losingStreak) {}
-
     /** The account: total = capital + realised results; purse = min(capital, total); setAside = what is above the capital. */
     public record Account(String name, BigDecimal capital, BigDecimal total, BigDecimal purse, BigDecimal setAside,
                           BigDecimal floor, boolean paused) {}
 
+    /**
+     * accountRules: each exit rule on the account's calls; accountByTag: the main rule on NORMAL and on RISKY account
+     * calls; channelRules: each exit rule on every call followed, the account's and the watch-only ones (1 lot each).
+     */
     public record Snapshot(boolean stopped, boolean simulatedPrices, BigDecimal realisedToday, BigDecimal riskLeft,
-                           long tradesToday, int maxTrades, List<TradeCall> calls, List<RuleStats> rules, Account account) {}
+                           long tradesToday, int maxTrades, List<TradeCall> calls, Account account,
+                           List<RuleReport.Stats> accountRules, Map<Tag, RuleReport.Stats> accountByTag,
+                           List<RuleReport.Stats> channelRules) {}
 
     public synchronized Snapshot snapshot() {
         List<Store.RuleResult> results = store.ruleResults();
-        List<RuleStats> stats = new ArrayList<>();
-        for (ExitRule rule : ExitRule.values()) {
-            int trades = 0, wins = 0, losses = 0, streak = 0, worst = 0;
-            BigDecimal net = BigDecimal.ZERO, lost = BigDecimal.ZERO;
-            for (Store.RuleResult r : results) {
-                if (r.rule() != rule) {
-                    continue;
-                }
-                trades++;
-                net = net.add(r.net());
-                if (r.net().signum() > 0) {
-                    wins++;
-                    streak = 0;
-                } else {
-                    losses++;
-                    lost = lost.add(r.net());
-                    worst = Math.max(worst, ++streak);
-                }
-            }
-            stats.add(new RuleStats(rule, trades, wins, net,
-                    losses == 0 ? BigDecimal.ZERO : lost.divide(BigDecimal.valueOf(losses), 2, RoundingMode.HALF_UP), worst));
+        List<RuleReport.Stats> accountRules = RuleReport.of(results, r -> !r.watchOnly());
+        Map<Tag, RuleReport.Stats> byTag = new LinkedHashMap<>();
+        for (Tag tag : List.of(Tag.NORMAL, Tag.RISKY)) {
+            byTag.put(tag, RuleReport.stats(settings.mainRule(), results.stream()
+                    .filter(r -> !r.watchOnly() && r.tag() == tag && r.rule() == settings.mainRule()).toList()));
         }
+        List<RuleReport.Stats> channelRules = RuleReport.of(results, r -> true);
         BigDecimal total = total();
         Account account = new Account(settings.accountName(), settings.capital(), total, purse(),
                 total.subtract(settings.capital()).max(BigDecimal.ZERO), settings.floor(), paused);
         List<TradeCall> newest = calls.stream().sorted(Comparator.comparing((TradeCall c) -> c.createdAt).reversed()).toList();
         return new Snapshot(stopped, prices.simulated(), realisedToday(), remainingLossLimit().max(BigDecimal.ZERO),
                 todaysAccount().filter(c -> c.status != TradeCall.Status.CANCELLED).count(), settings.maxTradesPerDay(),
-                newest, stats, account);
+                newest, account, accountRules, byTag, channelRules);
     }
 }

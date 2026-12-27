@@ -25,6 +25,10 @@
   below the buy price. Only our live prices, never the channel's claims. Old rules FULL/HALF_TRAIL/TRAIL/MANUAL are
   gone (V7 CHECK).
 - Entry tolerance: stocks 0.3%, options 1%, "160 ++" up to 2% above. All limits in `application.yml`.
+- Dashboard: "My account" apart from "All channel calls" (per rule: net, win rate, average win/loss, biggest fall,
+  `RuleReport`), then every channel post with understood / decision / reason (`channel_post_result`).
+- Dry run: `CallPilotDryRun` (read-only connection, fresh engine per call, no prices, no Telegram).
+  Expected: example posts 1-3 buy 1 lot (lot 20), post 4 refused as a commodity.
 
 ## Rules
 - Paper trading only. Never add code that places, changes or cancels real orders, nor code for orders, GTT, funds,

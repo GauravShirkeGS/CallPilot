@@ -34,5 +34,12 @@ public interface Store {
     /** Finished comparison positions, oldest first, only for calls where every rule has finished. */
     List<RuleResult> ruleResults();
 
-    record RuleResult(ExitRule rule, BigDecimal net) {}
+    /**
+     * The result of one comparison position after charges. watchOnly and tag come from its call; closedAt orders them.
+     */
+    record RuleResult(ExitRule rule, BigDecimal net, boolean watchOnly, Tag tag, java.time.Instant closedAt) {
+        public RuleResult(ExitRule rule, BigDecimal net) {
+            this(rule, net, false, Tag.NORMAL, null);
+        }
+    }
 }

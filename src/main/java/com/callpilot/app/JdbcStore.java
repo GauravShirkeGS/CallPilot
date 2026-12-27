@@ -123,12 +123,16 @@ public class JdbcStore implements Store, PostLog {
     @Override
     public List<RuleResult> ruleResults() {
         return jdbc.query("""
-                SELECT p.exit_rule, p.gross - p.charges AS net
+                SELECT p.exit_rule, p.gross - p.charges AS net, c.watch_only, c.tag, p.closed_at
                 FROM position p JOIN trade_call c ON c.id = p.call_id
-                WHERE NOT p.is_main AND NOT c.unreliable AND NOT c.watch_only
-                  AND NOT EXISTS (SELECT 1 FROM position o WHERE o.call_id = c.id AND o.open_quantity > 0)
-                ORDER BY c.created_at""",
-                (rs, i) -> new RuleResult(ExitRule.valueOf(rs.getString("exit_rule")), rs.getBigDecimal("net")));
+                WHERE NOT p.is_main AND NOT c.unreliable AND p.open_quantity = 0
+                ORDER BY p.closed_at, c.created_at""",
+                (rs, i) -> {
+                    Timestamp closed = rs.getTimestamp("closed_at");
+                    return new RuleResult(ExitRule.valueOf(rs.getString("exit_rule")), rs.getBigDecimal("net"),
+                            rs.getBoolean("watch_only"), Tag.valueOf(rs.getString("tag")),
+                            closed == null ? null : closed.toInstant());
+                });
     }
 
     // ---- Message log ------------------------------------------------------------------------
@@ -172,6 +176,24 @@ public class JdbcStore implements Store, PostLog {
     }
 
     // ---- What was decided for each post (PostLog) ---------------------------------------------
+
+    /** A channel post with what was understood, the decision and the reason, for the dashboard. */
+    public record PostRow(Instant postedAt, String text, String kind, String tag, String understood, String decision,
+                          String reason, String claim, boolean linked) {}
+
+    /** The newest channel posts and what was decided for each. */
+    public List<PostRow> latestPosts(int limit) {
+        return jdbc.query("""
+                SELECT r.posted_at, e.body, r.kind, r.tag, r.understood, r.decision, r.reason, r.claim_summary,
+                       r.linked_event_id IS NOT NULL AS linked
+                FROM channel_post_result r JOIN channel_post_event e ON e.id = r.event_id
+                ORDER BY r.event_id DESC LIMIT ?""", (rs, i) -> {
+            Timestamp posted = rs.getTimestamp("posted_at");
+            return new PostRow(posted == null ? null : posted.toInstant(), rs.getString("body"), rs.getString("kind"),
+                    rs.getString("tag"), rs.getString("understood"), rs.getString("decision"), rs.getString("reason"),
+                    rs.getString("claim_summary"), rs.getBoolean("linked"));
+        }, limit);
+    }
 
     @Override
     public void save(PostLog.Entry e) {

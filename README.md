@@ -54,7 +54,15 @@ mvn test
 mvn spring-boot:run
 ```
 
-The dashboard is at http://localhost:8080 and only opens on the same computer.
+The dashboard is at http://localhost:8080 and only opens on the same computer. It shows:
+
+- **My account:** total, purse, set aside, today's result, trades and risk left; the account's trades; for each exit
+  rule (T1, STEP, PROTECT) the net result, win rate, average win, average loss and biggest fall; and NORMAL and RISKY
+  apart.
+- **All channel calls:** the watch-only calls with why they were not traded, and the same exit-rule table over every
+  call followed (account and watch only, 1 lot each). Never part of the account's result.
+- **Channel posts:** for every post, what was understood, the decision and the reason, or the channel's claimed
+  result for an update.
 
 ## 4. Send a call
 
@@ -228,6 +236,22 @@ CallPilot again.
 - The shape of the quote's last trade time. If Angel One sends another shape, CallPilotCheck shows
   "last trade unknown" and quiet contracts are simply not bought (the safe side).
 - Whether the quote accepts BSE F&O (BFO) tokens.
+
+## Dry run (read-only)
+
+Shows what CallPilot would decide for every recorded channel post, without trading, saving or sending anything. Each
+call is decided on its own, as if no other trade were open, and nothing is bought (there are no prices).
+
+In STS: right-click `CallPilotDryRun` (in `com.callpilot.app`) > Run As > Java Application, from the project folder.
+Add a channel id as the argument to show only that channel. The database login comes from `DB_URL`, `DB_USER`,
+`DB_PASSWORD`, or else from `config/application.yml`; it is never printed. Contracts come from the newest
+`data/instruments-*.json` (the app downloads it), so an old post is matched to the nearest expiry still in that file.
+
+It prints the four example posts and then one table per channel: time, tag, contract, entry, SL, targets, decision
+(BUY 1 lot, WATCH ONLY or REFUSED), reason, and the channel's claimed result (its updates linked to the call, plain
+price posts counted as "12 price posts, last 195"), or "no result posted". Updates that cannot be linked to one call
+are listed under the table. Calls in the old layout (split over three posts, PUT/CALL, "₹55-60") are refused with the
+reason.
 
 ## See how a message was read (PLAN log)
 

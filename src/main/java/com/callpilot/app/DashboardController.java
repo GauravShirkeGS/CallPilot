@@ -17,6 +17,6 @@ public class DashboardController {
 
     @GetMapping(value = "/", produces = "text/html;charset=UTF-8")
     public String dashboard() {
-        return DashboardPage.render(engine.snapshot(), store.latestMessages(), Instant.now());
+        return DashboardPage.render(engine.snapshot(), store.latestPosts(30), store.latestMessages(), Instant.now());
     }
 }
