@@ -17,6 +17,8 @@ public class TradeCall {
     public String symbol;
     /** Null for a stock. */
     public Contract contract;
+    /** The stock's row from Angel One's list, set with live prices. Null for options and with simulated prices. */
+    public Stock stock;
     public BigDecimal entry;
     /** Never fill below the entry. */
     public boolean entryAbove;
@@ -32,6 +34,11 @@ public class TradeCall {
     public String note;
     public BigDecimal lastPrice;
     public Instant createdAt;
+    /**
+     * True when the trade was closed without a valid price, for example an expired option with no live price. Its
+     * result is not real, so it is left out of the results.
+     */
+    public boolean unreliable;
     public List<Position> positions = new ArrayList<>();
 
     public boolean isOption() {
@@ -46,6 +53,15 @@ public class TradeCall {
     /** What people read: "TATASTEEL" or "SENSEX 82000 CE 31 DEC 2026". */
     public String name() {
         return contract == null ? symbol : contract.fullName();
+    }
+
+    /** What the price feed subscribes to. */
+    public Instrument instrument() {
+        if (contract != null) {
+            return new Instrument(symbol, contract.exchange(), contract.token(), contract.tickSize());
+        }
+        return stock == null ? new Instrument(symbol, null, null)
+                : new Instrument(symbol, stock.exchange(), stock.token(), stock.tickSize());
     }
 
     public Charges.Kind chargeKind() {

@@ -6,12 +6,18 @@ import java.time.format.DateTimeFormatter;
 import java.util.Locale;
 
 /**
- * One option contract from Angel One's instrument file. Lot size and expiry always come from that file.
- * tradingSymbol is Angel One's own symbol and is used as the key of the trade.
+ * One option contract from Angel One's instrument file. Lot size, expiry and tick size always come from that file.
+ * tradingSymbol is Angel One's own symbol and is used as the key of the trade. tickSize is in rupees (the file
+ * stores it in paise); null when not known, for example for a trade loaded from the database.
  */
 public record Contract(String underlying, BigDecimal strike, OptionType type, LocalDate expiry, int lotSize,
-                       String exchange, String token, String tradingSymbol) {
+                       String exchange, String token, String tradingSymbol, BigDecimal tickSize) {
     private static final DateTimeFormatter DATE = DateTimeFormatter.ofPattern("dd MMM uuuu", Locale.ENGLISH);
+
+    public Contract(String underlying, BigDecimal strike, OptionType type, LocalDate expiry, int lotSize,
+                    String exchange, String token, String tradingSymbol) {
+        this(underlying, strike, type, expiry, lotSize, exchange, token, tradingSymbol, null);
+    }
 
     /** For example "SENSEX 82000 CE". */
     public String label() {

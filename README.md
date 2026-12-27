@@ -3,8 +3,9 @@
 Reads stock and option calls from a private Telegram bot or a Telegram channel, sizes them by risk and manages the exit.
 Options: buying CE and PE only, on index options (NIFTY on NSE F&O, SENSEX on BSE F&O, ...) and stock options.
 
-**This version is paper trading only, with simulated (random) prices.** It has no code that can place a real
-order. Its profit and loss say nothing about whether a call was good until real prices are connected.
+**Paper trading only.** Prices are simulated (random) by default, or live from Angel One's SmartAPI with
+`CALLPILOT_FEED=angelone` (section 6). There is no code that can place, change or cancel a real order. With simulated
+prices the profit and loss say nothing about whether a call was good.
 
 ## 1. Create the Telegram bot
 
@@ -111,6 +112,100 @@ are both running, new posts are traded on paper, for example `BUY TATASTEEL ABOV
 - Other posts about an open trade are forwarded to you with Sell now / Sell half buttons.
 - Edited, deleted and older posts never change or start a trade. Option and futures calls are refused.
 
+## 6. Live prices from Angel One (still paper trading)
+
+With live prices CallPilot follows the real last traded price of each contract from Angel One's SmartAPI, but it
+still only pretends to buy and sell. It uses only login, logout, market data and Angel One's public instrument file.
+There is no code for orders, GTT, funds, holdings or positions, and a test fails if any appears.
+
+### Once: get the four values
+
+1. **Create a SmartAPI app.** Open https://smartapi.angelone.in, log in with your Angel One account and choose
+   **ADD APP** (My apps). App name: for example `CallPilot`. Redirect URL: `https://localhost`.
+   **Primary Static IP: register your own public IP address** (open https://smartapi.angelone.in in the same browser
+   and search the web for "what is my IP" to see it). Angel One checks this IP for order requests, which CallPilot
+   never sends, but the form needs it, so give your own. It can only be changed once a week.
+   Copy the **API key** of the new app.
+2. **Turn on TOTP** at https://smartapi.angelone.in/enable-totp. Log in with your client code, PIN and the OTP.
+   It shows a QR code and a text code: the **text code is your TOTP secret**. You can also scan the QR code with an
+   authenticator app on your phone.
+3. **Let Windows set the clock**: Settings > Time & language > Date & time > *Set time automatically* on, then
+   *Sync now*. TOTP codes fail when the clock is off by about 30 seconds or more.
+
+You now have: API key, client code (your Angel One login ID), PIN and TOTP secret.
+
+### Put them in STS (never in a file in the project)
+
+1. Run > Run Configurations > your CallPilot configuration (under *Spring Boot App* or *Java Application*).
+2. Tab **Environment** > **Add...**, four times:
+   `ANGEL_API_KEY`, `ANGEL_CLIENT_CODE`, `ANGEL_PIN`, `ANGEL_TOTP_SECRET`. **Apply**.
+3. Tab **Common**: keep **Local file** selected. *Shared file* would save the values into the project folder.
+   (`*.launch` files are ignored by Git anyway.)
+
+CallPilot reads only these four names. It never prints them: the client code shows as `****34`, everything else
+as `***`. With `callpilot.feed=angelone` and a value missing, CallPilot stops at startup and names the missing
+variable. It never falls back to random prices.
+
+### Check before the market opens: CallPilotCheck
+
+A read-only check: no database, no Telegram, no trading.
+
+1. Run > Run Configurations > **Java Application** > *New configuration*. Name `CallPilotCheck`, project
+   `callpilot`, main class `com.callpilot.app.CallPilotCheck`.
+2. Tab **Arguments** > Program arguments: the contract, for example `SENSEX 82000 CE`, `NIFTY 26000 PE 29 DEC` or
+   `TATASTEEL`.
+3. Tab **Environment**: the same four values as above. **Run** between 08:30 and 09:15, while CallPilot is stopped
+   (Angel One may end the app's session when the check logs in).
+
+It prints: login OK or FAILED, the contract, exchange, expiry, lot size, tick size and token, the last price with its
+last trade time and best bid, and whether the price stream connects. Then it logs out.
+
+### Switch live prices on and off
+
+- On: in the CallPilot run configuration, tab Environment, add `CALLPILOT_FEED` = `angelone`. Start CallPilot.
+  The log says `Prices: LIVE from Angel One (client ****34). Paper trading only.` and the dashboard says
+  "with live Angel One prices".
+- Off: remove `CALLPILOT_FEED` (the default is `simulated`).
+
+### What changes with live prices
+
+- **Market hours are always on**: trades only on market days from 9:15, no new trades after 15:00, everything
+  closed at 15:10, holidays from `application.yml`, whatever `enforce-market-hours` says.
+- **Login**: on market days from 08:45; logout at 16:00; a new login every day. Only a login Angel One refuses
+  counts as failed; the second try waits for a new TOTP code. Network errors, timeouts and server errors are tried
+  again after 5, 15, 30, 60, 120, then every 300 seconds, and do not count.
+- **Exact contracts**: NIFTY options from NSE F&O, SENSEX options from BSE F&O, stocks from NSE (EQ series). The
+  token, expiry, strike, lot size and tick size come from Angel One's instrument file of the day. A stock or option
+  that is not in it is refused. An option's price is always its own premium, never the index.
+- **No old prices**: a contract with no update for 30 seconds, or a dropped connection, has no price. A new call waits
+  for its first live price. Nothing is bought unless the contract really traded in the last 60 seconds.
+- **Quiet contracts**: after 20 seconds without a trade, CallPilot asks Angel One's quote (with last trade time and
+  best bid). An old trade still counts as old: no new buy, and a sale of a quiet contract uses the best bid.
+- **Warnings on Telegram**: when an open trade has no live price, once, and when prices are back.
+- **Connection**: a heartbeat every 25 seconds; after a drop it reconnects after 1, 2, 5, 10, then every 30 seconds
+  and subscribes to everything again.
+- **Instrument file**: downloaded every day after 08:30 into `data\`. If today's download fails, the copy of the
+  previous trading day is used and you get a warning; an older copy is never used, and new calls are refused.
+- **UNRELIABLE**: an option that expired without a valid price (for example because the app was off) is closed at its
+  last known price only to close the books. It is marked UNRELIABLE and left out of the results, but its loss still
+  counts against the daily loss limit.
+- **PRICE** (setting a price by hand) is refused.
+
+### If the login is refused twice
+
+CallPilot stops logging in, tells you on Telegram, and saves `data\angel-login-blocked.txt`, so a restart does not try
+again (repeated wrong logins can lock the Angel One account). Check the four values and the Windows clock, then
+**delete `data\angel-login-blocked.txt`** or run CallPilotCheck with the program argument `--reset-login`, and start
+CallPilot again.
+
+### Not checked against the real server yet (CallPilotCheck shows each)
+
+- How the price stream wants the session token in its `Authorization` header. CallPilot sends it as Angel One's own
+  Python library does. CallPilotCheck shows "Price stream: connected" when this is right.
+- The shape of the quote's last trade time. If Angel One sends another shape, CallPilotCheck shows
+  "last trade unknown" and quiet contracts are simply not bought (the safe side).
+- Whether the quote accepts BSE F&O (BFO) tokens.
+
 ## See how a message was read (PLAN log)
 
 Every bot message and channel post first writes a `PLAN for ...` entry to the console: how it was read (stock or
@@ -140,15 +235,17 @@ Limits are in `src/main/resources/application.yml`. Telegram messages cannot cha
 - If a call is refused as "too old", check that the computer's clock is correct.
 - With `ENFORCE_MARKET_HOURS=true`, trades are only taken 9:15-15:00 on market days and closed at 15:10.
   Add the NSE holidays to `application.yml` first.
-- Charges are estimates based on Zerodha's rates (`Charges.java`, checked 24 Dec 2026): equity intraday, and options
-  separately for NSE and BSE (BSE SENSEX/BANKEX exchange charges rise on 1 January 2027).
+- Charges are estimates based on Angel One's rates (angelone.in/pricing and angelone.in/exchange-transaction-charges,
+  checked 27 Dec 2026; `Charges.java`): equity intraday (lower of ₹20 or 0.1% per order, at least ₹5) and options
+  (₹20 per order), separately for NSE and BSE. BSE SENSEX/BANKEX exchange charges rise to ₹3,550 per crore on
+  1 January 2027 (BSE notice 20261217-22). The free brokerage of the first 30 days is ignored.
 - A trade can lose more than the risk per trade when the price jumps past the stop loss, which happens more often with
   option premiums. Charges come on top.
 - The computer must stay on and online while a trade is open.
 
 ## Before real prices or real money
 
-1. Write a broker version of `PriceFeed`, so paper trading uses live prices.
-2. Paper trade for at least a month.
+1. Live prices for paper trading: done (section 6).
+2. Paper trade with live prices for at least a month.
 3. Real orders need new code for partly filled orders, rejected orders, a stop loss placed with the broker, and
    checking open positions after a restart. That is not in this version.

@@ -47,7 +47,8 @@ class TradingEngineTest {
             public void watch(String s, BigDecimal reference) {}
             public void unwatch(String s) {}
             public Optional<BigDecimal> latest(String s) { return Optional.ofNullable(market.get(s)); }
-            public boolean simulated() { return false; }
+            // Prices set by hand, like simulated ones. Live mode has its own test (LivePriceEngineTest).
+            public boolean simulated() { return true; }
         };
         Clock clock = new Clock() {
             public ZoneId getZone() { return IST; }
@@ -95,8 +96,10 @@ class TradingEngineTest {
 
     @Test
     void chargesMatchTheWorkedExample() {
-        BigDecimal total = Charges.buy(bd("150"), 125).add(Charges.sell(bd("158"), 125));
-        assertTrue(total.subtract(bd("20.5")).abs().compareTo(bd("0.5")) < 0, total.toString());
+        // Angel One: buy ₹18,750: brokerage 18.75 (0.1%), exchange 0.58, SEBI 0.02, GST 3.48, stamp 0.56 = 23.39
+        // sell ₹19,750: brokerage 19.75, exchange 0.61, SEBI 0.02, GST 3.67, STT 4.94 = 28.98
+        assertEquals(bd("23.39"), Charges.buy(bd("150"), 125));
+        assertEquals(bd("28.98"), Charges.sell(bd("158"), 125));
     }
 
     @Test
@@ -222,8 +225,9 @@ class TradingEngineTest {
         engine.onPrices();
         say(CALL.replace("TATASTEEL", "BBB"));
         say(CALL.replace("TATASTEEL", "CCC"));
-        // Limit left: 1500 - 520 (loss with charges) - 508 (open risk + buy charges) = 472, so the third trade gets a smaller size.
-        assertEquals(118, call().main().quantity);
+        // Limit left: 1500 - 550 (loss with Angel One charges) - 523 (open risk + buy charges) = 426, so the third
+        // trade gets a smaller size: 106 shares at ₹4 risk each.
+        assertEquals(106, call().main().quantity);
         assertTrue(say(CALL.replace("TATASTEEL", "DDD")).contains("Daily limit"));
     }
 

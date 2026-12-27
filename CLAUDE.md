@@ -7,7 +7,9 @@
 - `reader/reader.py` (Telethon) logs in with the owner's own Telegram account and saves channel posts to
   `channel_post_event`. `ChannelWatcher` turns them into paper trades.
 - On the old PC the bot and reader worked with the owner's own test channel. The real channel is not joined yet.
-- Prices are still simulated. Next step: live NSE/BSE prices from Angel One SmartAPI (a new `PriceFeed`).
+- Prices: simulated by default; live Angel One SmartAPI prices with `CALLPILOT_FEED=angelone` (added 27 Dec 2026,
+  package `app/angel`: `AngelOnePriceFeed`, `LoginManager`, `AngelEndpoints` allowlist, `CallPilotCheck`, V4).
+  Still paper trading. The owner switches to angelone; do not switch it for them.
 - First live-price test: Monday 28 December 2026, 9:15 AM.
 - Options (buying CE/PE only) were added on 24 Dec 2026: `OptionPostParser`, `ContractList`/`ContractBook`,
   `AngelContractBook` (Angel One public instrument file, downloaded daily after 08:30 into `data/`), migration V3.
@@ -19,17 +21,39 @@
 - Defaults live in `src/main/resources/application.yml`; environment variables override them.
 
 ## Rules
-- Never add code that places real orders.
+- Paper trading only. Never add code that places, changes or cancels real orders, nor code for orders, GTT, funds,
+  holdings or positions at a broker. Angel One: only login, logout, market data and the public instrument file.
+  All Angel One paths live in `AngelEndpoints.ALLOWED`; `AngelHttp` refuses others; `OrderGuardTest` checks
+  endpoints (not the word "position": the `Position` class is ours). No getProfile (personal data). No Angel One SDK.
+- Angel One secrets come only from the environment variables `ANGEL_API_KEY`, `ANGEL_CLIENT_CODE`, `ANGEL_PIN`,
+  `ANGEL_TOTP_SECRET`, which the owner sets in STS. Never ask for, read, print or log them, session tokens or TOTP
+  codes; mask them in errors (`Secrets.mask`); never log HTTP bodies or headers. Never open `.env`, `*.session`,
+  `*.launch` or the STS workspace, never list environment variables, and never run the real login: tests use fake
+  credentials and a fake server.
 - Never ask for, read, print or commit passwords, tokens, `.env` or `*.session` files. The owner types secrets in.
   (The owner once allowed copying the local DB login, without showing it, into `config/application.yml`. That file
   is git-ignored. This does not extend to other secrets.)
 - Never guess an unclear message. Refuse it and say why.
 - Use BigDecimal for money. Add new Flyway migrations, never edit old ones.
-- Test every trading change and run `mvn test`.
-- One step at a time; ask before installing anything.
+- Test every trading change and run `mvn test`. Commit after each feature.
+- Show the owner the plan first and wait for approval. One step at a time; ask before installing anything.
 - Before every commit, check every changed line (not only file names) for tokens and passwords. On 24 Dec 2026 a
   bot token typed into `src/main/resources/application.yml` was pushed to the public repo and had to be revoked.
   Secrets go only in `config/application.yml` (git-ignored) or environment variables.
+
+## Live prices (facts checked 27 Dec 2026 in the official SmartAPI docs)
+- Login `loginByPassword` (client code, PIN, TOTP); session until midnight. CallPilot logs in on market days from
+  08:45 and logs out at 16:00. Only refused credentials count as failed logins; after 2, logins stop and
+  `data/angel-login-blocked.txt` is saved; only a manual reset (delete it, or `CallPilotCheck --reset-login`) clears it.
+- WebSocket 2.0 `wss://smartapisocket.angelone.in/smart-stream`, LTP mode, 51-byte little-endian messages, price in
+  paise (int64 at byte 43). Exchange types: NSE 1, NFO 2, BSE 3, BFO 4. Max 3 connections, 1000 tokens.
+- Quote `.../market/v1/quote/` mode FULL (last trade time, depth), rupees, 50 tokens per request.
+- latest() empty after 30 s without updates or when disconnected; a new buy needs a trade within 60 s; exits of quiet
+  contracts use the best bid. Not yet verified on the real server: stream `Authorization` format, quote
+  `exchTradeTime` format, BFO on the quote (CallPilotCheck shows each).
+- Waiting for the owner's approval before adding: the 2027 NSE/BSE holidays (NSE circulars CMTR78111 / FAOP78112,
+  BSE notice 20261222-8). The BSE SENSEX/BANKEX rise to 0.0355% from 1 Jan 2027 is in `Charges` (BSE notice
+  20261217-22); the owner asked to see its source.
 
 ## Where things are on this laptop
 - Project (the one STS runs): `C:\Users\ASUS\Downloads\CallPilot\callpilot`, own git repo, remote

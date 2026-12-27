@@ -4,19 +4,43 @@ import java.time.LocalDate;
 import java.util.Collection;
 import java.util.Comparator;
 import java.util.List;
+import java.util.Locale;
 import java.util.Map;
+import java.util.function.Function;
 import java.util.stream.Collectors;
 
-/** The option contracts of one day's instrument file. Exact matches only, never the closest strike. */
+/**
+ * The option contracts and NSE stocks of one day's instrument file. Exact matches only, never the closest strike or
+ * a similar name.
+ */
 public final class ContractList implements ContractBook {
     private final LocalDate date;
     private final Map<String, List<Contract>> byName;
+    private final Map<String, Stock> stocks;
     private final int size;
 
     public ContractList(LocalDate date, Collection<Contract> contracts) {
+        this(date, contracts, List.of());
+    }
+
+    public ContractList(LocalDate date, Collection<Contract> contracts, Collection<Stock> stocks) {
         this.date = date;
         this.byName = contracts.stream().collect(Collectors.groupingBy(Contract::underlying));
+        this.stocks = stocks.stream().collect(Collectors.toMap(Stock::symbol, Function.identity(), (a, b) -> a));
         this.size = contracts.size();
+    }
+
+    public int stockCount() {
+        return stocks.size();
+    }
+
+    @Override
+    public Stock findStock(String symbol, LocalDate today) {
+        Stock s = stocks.get(symbol.trim().toUpperCase(Locale.ROOT));
+        if (s == null) {
+            throw new CallPilotException(symbol + " is not an NSE stock in the EQ series in Angel One's instrument list");
+        }
+        return s;
     }
 
     /** The day the file was downloaded. */

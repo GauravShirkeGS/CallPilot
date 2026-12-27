@@ -13,6 +13,8 @@
     <version>0.1.0</version>
     <properties>
         <java.version>17</java.version>
+        <!-- The app. CallPilotCheck is a second main class for the read-only Angel One check. -->
+        <start-class>com.callpilot.CallPilotApplication</start-class>
     </properties>
     <dependencies>
         <dependency>

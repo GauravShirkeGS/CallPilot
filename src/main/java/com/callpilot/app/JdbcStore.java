@@ -4,6 +4,7 @@ import com.callpilot.core.Contract;
 import com.callpilot.core.ExitRule;
 import com.callpilot.core.OptionType;
 import com.callpilot.core.Position;
+import com.callpilot.core.Stock;
 import com.callpilot.core.Store;
 import com.callpilot.core.TradeCall;
 import java.sql.Date;
@@ -29,19 +30,23 @@ public class JdbcStore implements Store {
     @Override
     public void save(TradeCall c) {
         Contract o = c.contract;
+        Stock s = c.stock;
         tx.execute(status -> {
             jdbc.update("""
                     INSERT INTO trade_call (id, trade_date, symbol, entry, stop_loss, target, exit_rule, trail, reason,
                                             raw_message, risk_budget, status, note, last_price, created_at, entry_above,
-                                            instrument, underlying, strike, option_type, expiry, lot_size, exchange, token)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                            instrument, underlying, strike, option_type, expiry, lot_size, exchange, token,
+                                            unreliable)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (id) DO UPDATE
-                    SET status = EXCLUDED.status, note = EXCLUDED.note, last_price = EXCLUDED.last_price""",
+                    SET status = EXCLUDED.status, note = EXCLUDED.note, last_price = EXCLUDED.last_price,
+                        unreliable = EXCLUDED.unreliable""",
                     c.id, Date.valueOf(c.tradeDate), c.symbol, c.entry, c.stopLoss, c.target, c.rule.name(), c.trail, c.reason,
                     c.rawMessage, c.riskBudget, c.status.name(), c.note, c.lastPrice, Timestamp.from(c.createdAt), c.entryAbove,
                     o == null ? "EQ" : "OPT", o == null ? null : o.underlying(), o == null ? null : o.strike(),
                     o == null ? null : o.type().name(), o == null ? null : Date.valueOf(o.expiry()), c.lotSize(),
-                    o == null ? null : o.exchange(), o == null ? null : o.token());
+                    o != null ? o.exchange() : s != null ? s.exchange() : null,
+                    o != null ? o.token() : s != null ? s.token() : null, c.unreliable);
             List<Object[]> rows = c.positions.stream().map(p -> new Object[] {
                     p.id, c.id, p.main, p.rule.name(), p.quantity, p.openQuantity, p.buyPrice, p.initialStop, p.stop,
                     p.target, p.trail, p.high, p.halfBooked, p.gross, p.charges, p.exitReason,
@@ -89,7 +94,7 @@ public class JdbcStore implements Store {
         return jdbc.query("""
                 SELECT p.exit_rule, p.gross - p.charges AS net
                 FROM position p JOIN trade_call c ON c.id = p.call_id
-                WHERE NOT p.is_main
+                WHERE NOT p.is_main AND NOT c.unreliable
                   AND NOT EXISTS (SELECT 1 FROM position o WHERE o.call_id = c.id AND o.open_quantity > 0)
                 ORDER BY c.created_at""",
                 (rs, i) -> new RuleResult(ExitRule.valueOf(rs.getString("exit_rule")), rs.getBigDecimal("net")));
@@ -151,6 +156,10 @@ public class JdbcStore implements Store {
         c.note = rs.getString("note");
         c.lastPrice = rs.getBigDecimal("last_price");
         c.createdAt = rs.getTimestamp("created_at").toInstant();
+        c.unreliable = rs.getBoolean("unreliable");
+        if (rs.getString("instrument").equals("EQ") && rs.getString("token") != null) {
+            c.stock = new Stock(c.symbol, rs.getString("exchange"), rs.getString("token"), c.symbol + "-EQ", null);
+        }
         if (rs.getString("instrument").equals("OPT")) {
             c.contract = new Contract(rs.getString("underlying"), rs.getBigDecimal("strike"),
                     OptionType.valueOf(rs.getString("option_type")), rs.getDate("expiry").toLocalDate(),

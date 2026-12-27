@@ -15,6 +15,7 @@ __pycache__/
 
 # Local only
 config/
+*.launch
 data/
 .project
 .classpath

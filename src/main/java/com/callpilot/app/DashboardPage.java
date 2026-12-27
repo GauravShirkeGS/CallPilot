@@ -23,7 +23,7 @@ public final class DashboardPage {
 
     public static String render(Snapshot s, List<JdbcStore.LoggedMessage> messages, Instant now) {
         StringBuilder b = new StringBuilder(8192).append(HEAD);
-        b.append("<header><h1>CallPilot</h1><p>Paper trading").append(s.simulatedPrices() ? " with simulated prices" : "")
+        b.append("<header><h1>CallPilot</h1><p>Paper trading").append(s.simulatedPrices() ? " with simulated prices" : " with live Angel One prices")
                 .append(" · updated ").append(TIME.format(now)).append("</p></header><main>");
         if (s.stopped()) {
             b.append("<p class=stop>New trades are blocked. Send RESUME on Telegram to allow them.</p>");
@@ -47,7 +47,7 @@ public final class DashboardPage {
                         .append("<td class=n>").append(c.lastPrice == null ? "–" : rupees(c.lastPrice))
                         .append("<td class=n>").append(rupees(m == null ? c.stopLoss : m.stop))
                         .append("<td class=n>").append(rupees(c.target))
-                        .append("<td class=n>").append(m == null ? "–" : money(m.net())).append("</tr>");
+                        .append("<td class=n>").append(m == null ? "–" : c.unreliable ? "not counted" : money(m.net())).append("</tr>");
             }
             b.append("</table></div>");
         }
@@ -83,7 +83,7 @@ public final class DashboardPage {
         return switch (c.status) {
             case WAITING -> "Waiting for " + rupees(c.entry);
             case OPEN -> "Open";
-            case CLOSED -> "Closed: " + esc(m.exitReason);
+            case CLOSED -> (c.unreliable ? "<b class=down>UNRELIABLE</b> (left out of results) " : "") + "Closed: " + esc(m.exitReason);
             case CANCELLED -> "Not bought: " + esc(c.note);
         };
     }

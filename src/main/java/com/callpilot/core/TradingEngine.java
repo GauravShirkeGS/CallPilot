@@ -37,6 +37,16 @@ public class TradingEngine {
     private final ContractBook contracts;
     private final List<TradeCall> calls = new ArrayList<>();
     private final Set<UUID> warnedNoPrice = new HashSet<>();
+    /** Open trades whose live price stopped; each gets one warning, and one message when prices are back. */
+    private final Set<UUID> warnedStale = new HashSet<>();
+    /** Trades whose last price and high changed but were not saved yet; saved together every SAVE_EVERY. */
+    private final Set<TradeCall> unsaved = new HashSet<>();
+    private Instant lastSave = Instant.EPOCH;
+    /** No "prices stopped" warning in the first minute after start, while a live feed is still connecting. */
+    private Instant startedAt = Instant.EPOCH;
+    private static final Duration SAVE_EVERY = Duration.ofSeconds(15);
+    /** Market close of the exchanges: after this an expiring option can no longer get a price that day. */
+    private static final LocalTime MARKET_CLOSE = LocalTime.of(15, 30);
     private boolean stopped;
 
     public TradingEngine(Settings settings, PriceFeed prices, Store store, Notifier notifier, Clock clock) {
@@ -55,11 +65,12 @@ public class TradingEngine {
 
     /** Restores open trades and today's results after a restart. */
     public synchronized void start() {
+        startedAt = clock.instant();
         stopped = store.isStopped();
         calls.clear();
         calls.addAll(store.loadCurrent(today()));
         calls.stream().filter(TradeCall::needsPrices)
-                .forEach(c -> prices.watch(c.symbol, c.lastPrice != null ? c.lastPrice : c.entry));
+                .forEach(c -> prices.watch(c.instrument(), c.lastPrice != null ? c.lastPrice : c.entry));
     }
 
     // ---- Requests from Telegram -------------------------------------------------------------
@@ -80,6 +91,7 @@ public class TradingEngine {
         call.tradeDate = today();
         call.symbol = symbol;
         call.contract = contract;
+        call.stock = d.stock();
         call.entry = cmd.entry();
         call.entryAbove = cmd.above();
         call.stopLoss = cmd.stopLoss();
@@ -93,10 +105,11 @@ public class TradingEngine {
         call.createdAt = clock.instant();
         store.save(call);
         calls.add(call);
-        prices.watch(call.symbol, call.entry);
+        prices.watch(call.instrument(), call.entry);
 
-        // Try to fill now instead of waiting for the next price update.
-        prices.latest(call.symbol).ifPresent(p -> tryFill(call, p));
+        // Try to fill now instead of waiting for the next price update. A live feed has no price yet for a contract
+        // it has just subscribed to, so the call waits for its first live price.
+        prices.entryPrice(call.symbol).ifPresent(p -> tryFill(call, p));
         if (call.status == TradeCall.Status.CANCELLED) {
             return name + " was not bought: " + call.note + ".";
         }
@@ -108,8 +121,8 @@ public class TradingEngine {
     }
 
     /** Everything a BUY would use, and every reason it would be refused now, in the order they are checked. */
-    private record Draft(Contract contract, String symbol, String name, BigDecimal budget, BigDecimal riskPerUnit,
-                         BigDecimal capital, String contractProblem, List<String> problems) {}
+    private record Draft(Contract contract, Stock stock, String symbol, String name, BigDecimal budget,
+                         BigDecimal riskPerUnit, BigDecimal capital, String contractProblem, List<String> problems) {}
 
     private Draft draft(Command.Buy cmd, Instant sentAt) {
         List<String> problems = new ArrayList<>();
@@ -132,13 +145,23 @@ public class TradingEngine {
                 problems.add(contractProblem);
             }
         }
+        Stock stock = null;
+        if (cmd.option() == null && !prices.simulated()) {
+            // Live prices need the stock's exact token, so a stock that is not in Angel One's list is refused.
+            try {
+                stock = contracts.findStock(cmd.symbol(), today());
+            } catch (CallPilotException e) {
+                contractProblem = e.getMessage();
+                problems.add(contractProblem);
+            }
+        }
         String symbol = contract != null ? contract.tradingSymbol() : cmd.symbol();
         String name = contract != null ? contract.fullName() : cmd.symbol();
         BigDecimal riskPerUnit = cmd.entry().subtract(cmd.stopLoss());
         BigDecimal budget = settings.riskPerTrade().min(remainingLossLimit());
         BigDecimal capital = capitalLeft(null);
         if (cmd.option() != null && contract == null) {
-            return new Draft(null, symbol, name, budget, riskPerUnit, capital, contractProblem, problems);
+            return new Draft(null, null, symbol, name, budget, riskPerUnit, capital, contractProblem, problems);
         }
         if (live(symbol).isPresent()) {
             problems.add("There is already an active trade in " + name + ".");
@@ -175,7 +198,7 @@ public class TradingEngine {
                         + rupees(capital.max(BigDecimal.ZERO)) + ").");
             }
         }
-        return new Draft(contract, symbol, name, budget, riskPerUnit, capital, null, problems);
+        return new Draft(contract, stock, symbol, name, budget, riskPerUnit, capital, contractProblem, problems);
     }
 
     /**
@@ -211,6 +234,9 @@ public class TradingEngine {
                 return "Raise the stop loss of " + target + " to " + rupees(c.price()) + " (only up, and only below the current price).";
             } else if (command instanceof Command.SetPrice c) {
                 TradeCall call = requireLive(c.symbol());
+                if (!prices.simulated()) {
+                    return "Nothing: PRICE only works with simulated prices, and live prices are on.";
+                }
                 return "Set the simulated " + (call.isOption() ? "premium" : "price") + " of " + call.name() + " to "
                         + rupees(c.price()) + ", then check entry and exits.";
             } else if (command instanceof Command.StopAll) {
@@ -240,6 +266,10 @@ public class TradingEngine {
             b.append("\n  contract: ").append(d.contract() == null ? "NOT FOUND - " + d.contractProblem()
                     : d.contract().fullName() + " · " + d.contract().exchange() + " · lot " + d.contract().lotSize()
                     + " · token " + d.contract().token());
+        }
+        if (o == null && !prices.simulated()) {
+            b.append("\n  stock: ").append(d.stock() == null ? "NOT FOUND - " + d.contractProblem()
+                    : d.stock().tradingSymbol() + " · " + d.stock().exchange() + " · token " + d.stock().token());
         }
         if (d.contract() != null || o == null) {
             int lotSize = d.contract() == null ? 1 : d.contract().lotSize();
@@ -377,7 +407,7 @@ public class TradingEngine {
     public synchronized String status() {
         Snapshot s = snapshot();
         StringBuilder b = new StringBuilder(s.stopped() ? "STOPPED: new trades are blocked\n" : "");
-        b.append("PAPER TRADING").append(s.simulatedPrices() ? " with SIMULATED prices" : "").append('\n')
+        b.append("PAPER TRADING").append(s.simulatedPrices() ? " with SIMULATED prices" : " with LIVE Angel One prices").append('\n')
                 .append("Today after charges: ").append(rupees(s.realisedToday()))
                 .append("\nTrades: ").append(s.tradesToday()).append(s.maxTrades() > 0 ? " of " + s.maxTrades() : "")
                 .append("\nRisk left today: ").append(rupees(s.riskLeft()));
@@ -442,12 +472,23 @@ public class TradingEngine {
                     continue;
                 }
             }
-            Optional<BigDecimal> latest = prices.latest(call.symbol);
+            // A new buy needs a recent trade; a sale may use the best bid of a quiet contract.
+            Optional<BigDecimal> latest = call.status == TradeCall.Status.WAITING
+                    ? prices.entryPrice(call.symbol) : prices.exitPrice(call.symbol);
             if (latest.isEmpty()) {
-                if (mustClose && warnedNoPrice.add(call.id)) {
+                if (expiredForGood(call)) {
+                    closeWithoutPrice(call);
+                } else if (mustClose && warnedNoPrice.add(call.id)) {
                     notifier.send("WARNING: " + call.name() + " should be closed now, but there is no price for it.", null);
+                } else if (call.status == TradeCall.Status.OPEN && isMarketOpen()
+                        && Duration.between(startedAt, clock.instant()).toSeconds() >= 60 && warnedStale.add(call.id)) {
+                    notifier.send("WARNING: no live price for " + call.name() + " for over 30 seconds. Its stop loss and "
+                            + "target are not checked until prices are back.", null);
                 }
                 continue;
+            }
+            if (warnedStale.remove(call.id)) {
+                notifier.send("Prices for " + call.name() + " are back. It is managed again.", null);
             }
             BigDecimal price = latest.get();
             if (call.status == TradeCall.Status.WAITING) {
@@ -463,6 +504,50 @@ public class TradingEngine {
             release(call);
         }
         calls.removeIf(c -> !c.needsPrices() && c.tradeDate.isBefore(today()));
+        saveChangedPrices();
+    }
+
+    /** Last price and high are saved every SAVE_EVERY, not on every price; stops and sales are saved at once. */
+    private void saveChangedPrices() {
+        Instant now = clock.instant();
+        if (unsaved.isEmpty() || Duration.between(lastSave, now).compareTo(SAVE_EVERY) < 0) {
+            return;
+        }
+        unsaved.forEach(store::save);
+        unsaved.clear();
+        lastSave = now;
+    }
+
+    /** An option whose last trading moment has passed: no valid price can come any more. */
+    private boolean expiredForGood(TradeCall call) {
+        if (!call.isOption() || call.status != TradeCall.Status.OPEN) {
+            return false;
+        }
+        LocalDate expiry = call.contract.expiry();
+        return today().isAfter(expiry) || (today().equals(expiry) && !now().toLocalTime().isBefore(MARKET_CLOSE));
+    }
+
+    /**
+     * Closes an expired option that never got a valid closing price, for example because the app was off. The last
+     * known price is used only to close the books; the trade is marked UNRELIABLE and left out of the results.
+     */
+    private void closeWithoutPrice(TradeCall call) {
+        BigDecimal price = call.lastPrice != null ? call.lastPrice : call.main().buyPrice;
+        call.lastPrice = price;
+        call.unreliable = true;
+        String reason = "Expired without a valid price";
+        for (Position p : call.positions) {
+            if (p.isOpen()) {
+                p.sell(p.openQuantity, price, reason, clock.instant());
+            }
+        }
+        call.status = TradeCall.Status.CLOSED;
+        unsaved.remove(call);
+        store.save(call);
+        notifier.send("PAPER SELL " + call.name() + " closed WITHOUT a valid price: it expired and no live price came."
+                + "\nBooked at the last known price " + rupees(price) + " only to close it. Marked UNRELIABLE and left"
+                + " out of the results.", null);
+        release(call);
     }
 
     /** An option is closed at square-off time on its expiry day, even when market hours are not enforced. */
@@ -545,9 +630,13 @@ public class TradingEngine {
             return;
         }
         call.lastPrice = price;
+        boolean changed = false;
         for (Position p : call.positions) {
             int before = p.openQuantity;
+            BigDecimal stopBefore = p.stop;
             String event = p.onPrice(price, clock.instant());
+            // Sales and the main trade's stop are saved at once; comparison stops wait for the regular save.
+            changed |= event != null || p.openQuantity != before || (p.main && p.stop.compareTo(stopBefore) != 0);
             if (p.main && event != null) {
                 if (p.isOpen()) {
                     int sold = before - p.openQuantity;
@@ -558,7 +647,12 @@ public class TradingEngine {
                 }
             }
         }
-        store.save(call);
+        if (changed) {
+            unsaved.remove(call);
+            store.save(call);
+        } else {
+            unsaved.add(call);
+        }
     }
 
     private void closePositions(TradeCall call, BigDecimal price, String reason) {
@@ -599,6 +693,7 @@ public class TradingEngine {
     private void cancel(TradeCall call, String note) {
         call.status = TradeCall.Status.CANCELLED;
         call.note = note;
+        unsaved.remove(call);
         store.save(call);
         release(call);
     }
@@ -611,8 +706,16 @@ public class TradingEngine {
 
     // ---- Limits -----------------------------------------------------------------------------
 
+    /** Today's result, without UNRELIABLE trades. */
     private BigDecimal realisedToday() {
-        return todays().map(TradeCall::main).filter(p -> p != null).map(Position::net).reduce(BigDecimal.ZERO, BigDecimal::add);
+        return todays().filter(c -> !c.unreliable).map(TradeCall::main).filter(p -> p != null).map(Position::net)
+                .reduce(BigDecimal.ZERO, BigDecimal::add);
+    }
+
+    /** Losses of today's UNRELIABLE trades. Not a result, but still counted against the daily loss limit. */
+    private BigDecimal unreliableLossToday() {
+        return todays().filter(c -> c.unreliable).map(TradeCall::main).filter(p -> p != null).map(Position::net)
+                .filter(n -> n.signum() < 0).reduce(BigDecimal.ZERO, BigDecimal::add);
     }
 
     /** The daily limit minus today's losses minus everything that open and waiting trades could still lose. */
@@ -620,7 +723,7 @@ public class TradingEngine {
         BigDecimal atRisk = calls.stream().filter(TradeCall::isLive)
                 .map(c -> c.status == TradeCall.Status.WAITING ? c.riskBudget : c.main().openRisk())
                 .reduce(BigDecimal.ZERO, BigDecimal::add);
-        return settings.maxDailyLoss().add(realisedToday()).subtract(atRisk);
+        return settings.maxDailyLoss().add(realisedToday()).add(unreliableLossToday()).subtract(atRisk);
     }
 
     /** Capital a new or waiting trade may use: the limit per trade, or what the total capital still has free. */
@@ -690,7 +793,7 @@ public class TradingEngine {
     }
 
     private BigDecimal requirePrice(TradeCall call) {
-        return prices.latest(call.symbol).orElseThrow(
+        return prices.exitPrice(call.symbol).orElseThrow(
                 () -> new CallPilotException("No current price for " + call.name() + ", so nothing was done."));
     }
 

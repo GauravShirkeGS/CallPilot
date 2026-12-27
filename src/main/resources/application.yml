@@ -27,7 +27,8 @@ callpilot:
   entry-expiry-minutes: 30         # give up if the price does not come near ENTRY
   max-message-age-seconds: 60      # ignore old BUY messages, for example after a restart
   default-exit-rule: HALF_TRAIL    # FULL, HALF_TRAIL, TRAIL or MANUAL
-  # Off so you can try simulated prices at any time. Turn on before using real prices.
+  # Off so you can try simulated prices at any time. Live prices (feed: angelone) always enforce market hours,
+  # holidays and the 15:10 close, whatever this says.
   enforce-market-hours: ${ENFORCE_MARKET_HOURS:false}
   market-open: "09:15"
   last-entry: "15:00"
@@ -38,6 +39,18 @@ callpilot:
     # Angel One's public instrument file (no login). Loaded daily after 08:30; option calls are refused until it is.
     instrument-url: https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json
     cache-dir: data
+  # Prices: simulated (random, the default) or angelone (live Angel One SmartAPI prices, still PAPER trading only).
+  # With angelone, set ANGEL_API_KEY, ANGEL_CLIENT_CODE, ANGEL_PIN and ANGEL_TOTP_SECRET as environment variables
+  # (STS: Run Configurations > Environment). Never put them in this file.
+  feed: ${CALLPILOT_FEED:simulated}
+  angel:
+    api-url: https://apiconnect.angelone.in
+    stream-url: wss://smartapisocket.angelone.in/smart-stream
+    # Headers the SmartAPI docs ask for. Angel One checks the IP only for orders, which CallPilot never sends.
+    client-local-ip: 127.0.0.1
+    client-public-ip: 127.0.0.1
+    mac-address: "00:00:00:00:00:00"
+    block-file: data/angel-login-blocked.txt   # saved after two refused logins; delete it to allow logins again
   telegram:
     api-url: https://api.telegram.org
     token: ${TELEGRAM_BOT_TOKEN:}
