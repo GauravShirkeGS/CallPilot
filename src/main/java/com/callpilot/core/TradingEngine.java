@@ -76,6 +76,14 @@ public class TradingEngine {
     // ---- Requests from Telegram -------------------------------------------------------------
 
     public synchronized String buy(Command.Buy cmd, String rawMessage, Instant sentAt) {
+        return accept(cmd, rawMessage, sentAt).message();
+    }
+
+    /** A call that was taken: its ID and the reply. */
+    public record Accepted(UUID callId, String message) {}
+
+    /** Like buy, but also returns the new call's ID. Refusals throw CallPilotException with the reason. */
+    public synchronized Accepted accept(Command.Buy cmd, String rawMessage, Instant sentAt) {
         Draft d = draft(cmd, sentAt);
         if (!d.problems().isEmpty()) {
             throw new CallPilotException(d.problems().get(0));
@@ -94,8 +102,11 @@ public class TradingEngine {
         call.stock = d.stock();
         call.entry = cmd.entry();
         call.entryAbove = cmd.above();
+        call.entryHigh = cmd.entryHigh();
         call.stopLoss = cmd.stopLoss();
         call.target = cmd.target();
+        call.targets = new ArrayList<>(cmd.targets());
+        call.tag = cmd.tag();
         call.rule = cmd.rule() != null ? cmd.rule() : settings.defaultExitRule();
         call.trail = cmd.trail() != null ? cmd.trail() : riskPerUnit;
         call.reason = cmd.reason();
@@ -111,13 +122,29 @@ public class TradingEngine {
         // it has just subscribed to, so the call waits for its first live price.
         prices.entryPrice(call.symbol).ifPresent(p -> tryFill(call, p));
         if (call.status == TradeCall.Status.CANCELLED) {
-            return name + " was not bought: " + call.note + ".";
+            return new Accepted(call.id, name + " was not bought: " + call.note + ".");
         }
         if (call.status == TradeCall.Status.OPEN) {
-            return "Accepted.";
+            return new Accepted(call.id, "Accepted.");
         }
-        return "Accepted. Waiting for " + name + " to trade near " + rupees(call.entry)
-                + " (up to " + settings.entryExpiryMinutes() + " minutes).";
+        BigDecimal[] window = entryWindow(call.isOption(), call.entry, call.entryHigh, call.entryAbove);
+        return new Accepted(call.id, "Accepted. Waiting for " + name + " to trade from " + rupees(window[0]) + " to "
+                + rupees(window[1]) + " (up to " + settings.entryExpiryMinutes() + " minutes).");
+    }
+
+    /**
+     * Where a buy may fill: a range "170 - 180" exactly; "160 ++" or ABOVE on an option from 160 up to aboveMaxPercent
+     * higher (on a stock up to its tolerance); otherwise within the tolerance either side of the entry.
+     */
+    private BigDecimal[] entryWindow(boolean option, BigDecimal entry, BigDecimal entryHigh, boolean above) {
+        if (entryHigh != null) {
+            return new BigDecimal[] {entry, entryHigh};
+        }
+        BigDecimal tolerancePercent = option ? settings.optionEntryTolerancePercent() : settings.entryTolerancePercent();
+        BigDecimal upPercent = above && option ? settings.aboveMaxPercent() : tolerancePercent;
+        BigDecimal up = entry.multiply(upPercent).divide(HUNDRED, 2, RoundingMode.HALF_UP);
+        BigDecimal down = above ? BigDecimal.ZERO : entry.multiply(tolerancePercent).divide(HUNDRED, 2, RoundingMode.HALF_UP);
+        return new BigDecimal[] {entry.subtract(down), entry.add(up)};
     }
 
     /** Everything a BUY would use, and every reason it would be refused now, in the order they are checked. */
@@ -260,8 +287,11 @@ public class TradingEngine {
         Command.OptionSpec o = cmd.option();
         b.append(o == null ? "BUY stock " + cmd.symbol()
                 : "BUY option " + o.label() + ", expiry " + (o.hasExpiry() ? o.expiryText() : "nearest that has not passed"));
-        b.append("\n  entry ").append(rupees(cmd.entry())).append(cmd.above() ? " (ABOVE: never below it)" : "")
-                .append(", stop loss ").append(rupees(cmd.stopLoss())).append(", target ").append(rupees(cmd.target()));
+        b.append("\n  entry ").append(rupees(cmd.entry()))
+                .append(cmd.entryHigh() != null ? " to " + rupees(cmd.entryHigh()) + " (range)" : cmd.above() ? " (ABOVE: never below it)" : "")
+                .append(", stop loss ").append(rupees(cmd.stopLoss())).append(cmd.targets().size() > 1 ? ", targets " : ", target ")
+                .append(cmd.targets().stream().map(TradingEngine::rupees).collect(Collectors.joining(" / ")))
+                .append(cmd.tag() != Tag.NORMAL ? ", tag " + cmd.tag() : "");
         if (o != null) {
             b.append("\n  contract: ").append(d.contract() == null ? "NOT FOUND - " + d.contractProblem()
                     : d.contract().fullName() + " · " + d.contract().exchange() + " · lot " + d.contract().lotSize()
@@ -273,12 +303,10 @@ public class TradingEngine {
         }
         if (d.contract() != null || o == null) {
             int lotSize = d.contract() == null ? 1 : d.contract().lotSize();
-            BigDecimal percent = o == null ? settings.entryTolerancePercent() : settings.optionEntryTolerancePercent();
-            BigDecimal tol = cmd.entry().multiply(percent).divide(HUNDRED, 2, RoundingMode.HALF_UP);
-            b.append("\n  buy when the ").append(o == null ? "price" : "premium").append(" is between ")
-                    .append(rupees(cmd.above() ? cmd.entry() : cmd.entry().subtract(tol))).append(" and ")
-                    .append(rupees(cmd.entry().add(tol))).append(" (").append(percent.stripTrailingZeros().toPlainString())
-                    .append("%), within ").append(settings.entryExpiryMinutes()).append(" minutes; not at or below the stop loss");
+            BigDecimal[] window = entryWindow(o != null, cmd.entry(), cmd.entryHigh(), cmd.above());
+            b.append("\n  buy when the ").append(o == null ? "price" : "premium").append(" is from ")
+                    .append(rupees(window[0])).append(" to ").append(rupees(window[1]))
+                    .append(", within ").append(settings.entryExpiryMinutes()).append(" minutes; not at or below the stop loss");
             int qty = quantity(lotSize, cmd.entry(), cmd.entry(), cmd.stopLoss(), d.budget(), d.capital());
             BigDecimal lot = BigDecimal.valueOf(lotSize);
             if (qty > 0) {
@@ -565,10 +593,8 @@ public class TradingEngine {
             cancel(call, "the price (" + rupees(price) + ") is already at or below the stop loss");
             return;
         }
-        BigDecimal percent = call.isOption() ? settings.optionEntryTolerancePercent() : settings.entryTolerancePercent();
-        BigDecimal tolerance = call.entry.multiply(percent).divide(HUNDRED, 4, RoundingMode.HALF_UP);
-        if (price.subtract(call.entry).abs().compareTo(tolerance) > 0 || price.compareTo(call.target) >= 0
-                || (call.entryAbove && price.compareTo(call.entry) < 0)) {
+        BigDecimal[] window = entryWindow(call.isOption(), call.entry, call.entryHigh, call.entryAbove);
+        if (price.compareTo(window[0]) < 0 || price.compareTo(window[1]) > 0 || price.compareTo(call.target) >= 0) {
             return;
         }
         int qty = quantity(call, price, capitalLeft(call));

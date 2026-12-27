@@ -1,84 +1,108 @@
 package com.callpilot.core;
 
 import java.math.BigDecimal;
-import java.util.ArrayList;
 import java.util.List;
-import java.util.Locale;
 import java.util.Set;
 import java.util.regex.Matcher;
 import java.util.regex.Pattern;
 
 /**
- * Reads posts such as "BUY TATASTEEL ABOVE 150 SL 146 TGT 158 / 165". A post is only traded when every word and
- * number in it is understood; otherwise it is refused with a reason. The first target is used.
- * Posts that name a CE or PE are read by {@link OptionPostParser}.
+ * Sorts channel posts into calls, updates and the rest. A call is only traded when every word and number in it is
+ * understood; otherwise it is refused with a reason. Updates ("Active", "144", "First tg done", "110 to 140",
+ * "Book your proffit", "Sl hit") are never traded: they are saved as the channel's claimed result.
+ * Posts that name a CE or PE are read by {@link OptionPostParser}; stock calls such as
+ * "BUY TATASTEEL ABOVE 150 SL 146 TGT 158 / 165" here.
  */
 public final class ChannelPostParser {
     public sealed interface Result {
         record Call(Command.Buy buy) implements Result {}
 
-        record ExitAll(String symbol) implements Result {}
+        /** What the channel says about a call. Never traded. */
+        record Update(Claim claim) implements Result {}
 
-        record BookHalf(String symbol) implements Result {}
-
-        /** About an open trade, but not a clear instruction. */
-        record Mention(String symbol) implements Result {}
-
-        /** Looks like a call, but is not clear enough to trade. */
-        record Refused(String why) implements Result {}
+        /** Looks like a call, but is not clear enough or not allowed. understood is what could be read, or "". */
+        record Refused(String why, String understood) implements Result {
+            public Refused(String why) {
+                this(why, "");
+            }
+        }
 
         record Ignored() implements Result {}
     }
 
-    private static final Pattern TOKEN = Pattern.compile("\\d+(?:\\.\\d+)?|[A-Z][A-Z0-9&'-]*|[/@-]");
     private static final Pattern NUMBER = Pattern.compile("\\d{1,7}(\\.\\d{1,2})?");
+    /** MCX commodities. Their calls are refused: CallPilot has no commodity prices. */
+    static final Set<String> COMMODITIES = Set.of("CRUDEOIL", "CRUDEOILM", "CRUDE", "NATURALGAS", "NATGAS", "NATGASMINI",
+            "GOLD", "GOLDM", "GOLDMINI", "GOLDPETAL", "GOLDGUINEA", "SILVER", "SILVERM", "SILVERMIC", "COPPER", "ZINC",
+            "ZINCMINI", "ALUMINIUM", "ALUMINI", "LEAD", "LEADMINI", "NICKEL", "COTTON", "MENTHAOIL", "MCX", "COMMODITY",
+            "COMMODITIES");
+    private static final Pattern COMMODITY_CONTRACT =
+            Pattern.compile("([A-Z]+)\\s*(\\d{2,6}(?:\\.\\d{1,2})?)\\s*(CE|PE)\\b");
     private static final Set<String> NOT_STOCKS = Set.of("CE", "PE", "CALL", "PUT", "FUT", "FUTURE", "FUTURES", "LOT", "LOTS",
             "NIFTY", "BANKNIFTY", "FINNIFTY", "SENSEX", "MIDCPNIFTY");
-    private static final Set<String> FILLER = Set.of("INTRADAY", "CASH", "STOCK", "EQ", "NSE", "RS", "INR", "TODAY", "NOW", "PRICE");
+    private static final Set<String> FILLER = Set.of("INTRADAY", "CASH", "STOCK", "EQ", "NSE", "RS", "INR", "TODAY", "NOW",
+            "PRICE", "TRADE");
     private static final Set<String> UNCERTAIN = Set.of("NOT", "NO", "DONT", "DON'T", "IF", "WHEN", "WILL", "CAN", "WAIT", "AVOID", "SHOULD", "HOLD");
 
-    public Result parse(String text, Set<String> liveSymbols) {
-        String clean = (text == null ? "" : text).toUpperCase(Locale.ROOT).replace('’', '\'')
-                .replaceAll("(?<=\\d),(?=\\d{2,3})", "")
-                .replaceAll("STOP[ -]*LOSS", "SL").replaceAll("\\bS/L\\b", "SL")
-                .replaceAll("\\b(TARGETS?|TGTS?|TP)(?=\\d|\\b)", "TGT ").replaceAll("\\bSL(?=\\d)", "SL ")
-                .replaceAll("\\b(SL|TGT|ABOVE|ABV|AT|ENTRY|NEAR|CMP)\\s*-\\s*(?=₹?\\d)", "$1 ");
-        List<String> t = new ArrayList<>();
-        Matcher m = TOKEN.matcher(clean);
-        while (m.find()) {
-            t.add(m.group());
+    public Result parse(String text) {
+        List<String> t = OptionPostParser.tokens(text);
+        boolean hasNumber = t.stream().anyMatch(s -> NUMBER.matcher(s).matches());
+        if (!hasNumber && t.stream().noneMatch(s -> s.equals("SL") || s.equals("ACTIVE"))) {
+            Claim claim = Claim.parse(text);
+            return claim != null ? new Result.Update(claim) : new Result.Ignored();
         }
-        if (t.contains("BUY") && t.stream().anyMatch(s -> NUMBER.matcher(s).matches())) {
+        // A commodity's own name first ("CRUDEOIL"), then words such as COMMODITY or MCX.
+        String commodity = t.stream().filter(s -> COMMODITIES.contains(s) && !Set.of("MCX", "COMMODITY", "COMMODITIES").contains(s))
+                .findFirst().orElse(t.stream().filter(COMMODITIES::contains).findFirst().orElse(null));
+        if (commodity != null) {
+            return new Result.Refused(commodity + " is a commodity: commodity calls are not traded", commodityContract(text));
+        }
+        boolean entryWord = t.contains("BUY") || t.contains("ABOVE") || t.contains("ABV");
+        boolean option = t.contains("CE") || t.contains("PE")
+                || ((t.contains("CALL") || t.contains("PUT")) && hasNumber);
+        if (entryWord && option) {
             try {
-                if (OptionPostParser.isOption(text)) {
-                    return new Result.Call(new OptionPostParser().parse(text));
-                }
+                return new Result.Call(new OptionPostParser().parse(text));
+            } catch (CallPilotException e) {
+                return new Result.Refused(e.getMessage());
+            }
+        }
+        if (!entryWord) {
+            Claim claim = Claim.parse(text);
+            if (claim != null) {
+                return new Result.Update(claim);
+            }
+            if (option) {
+                return new Result.Refused("names an option but has no BUY or ABOVE");
+            }
+            if ((t.contains("TGT") || t.contains("SL")) && hasNumber) {
+                return new Result.Refused("only targets or a stop loss, without the option or stock: a call split over"
+                        + " several posts is not read");
+            }
+            return new Result.Ignored();
+        }
+        if (t.contains("BUY")) {
+            try {
                 return new Result.Call(buy(t, text));
             } catch (CallPilotException e) {
                 return new Result.Refused(e.getMessage());
             }
         }
-        List<String> named = liveSymbols.stream().filter(t::contains).toList();
-        if (named.size() != 1) {
-            return new Result.Ignored();
-        }
-        String symbol = named.get(0);
-        if (t.stream().noneMatch(UNCERTAIN::contains)) {
-            // "EXIT SENSEX" or "Sensex exit". For options the engine acts only when exactly one such trade is open.
-            if (t.size() == 2 && t.contains("EXIT")) {
-                return new Result.ExitAll(symbol);
-            }
-            if (clean.matches("(?s).*\\bBOOK\\s+(HALF|PARTIAL)\\b.*")) {
-                return new Result.BookHalf(symbol);
-            }
-        }
-        return new Result.Mention(symbol);
+        return new Result.Refused("ABOVE without an option: stock calls need BUY and the stock name");
+    }
+
+    private static String commodityContract(String text) {
+        Matcher m = COMMODITY_CONTRACT.matcher(String.join(" ", OptionPostParser.tokens(text)));
+        return m.find() ? m.group(1) + " " + m.group(2) + " " + m.group(3) : "";
     }
 
     private static Command.Buy buy(List<String> t, String text) {
         for (String s : t) {
             if (NOT_STOCKS.contains(s)) {
                 throw new CallPilotException("futures and index calls without CE or PE are not supported");
+            }
+            if (UNCERTAIN.contains(s)) {
+                throw new CallPilotException("not a clear instruction (\"" + s + "\")");
             }
         }
         int i = 0;
@@ -93,7 +117,8 @@ public final class ChannelPostParser {
             throw new CallPilotException("no stock name after BUY");
         }
         String symbol = t.get(i++);
-        BigDecimal entry = null, sl = null, target = null;
+        BigDecimal entry = null, sl = null;
+        List<BigDecimal> targets = new java.util.ArrayList<>();
         boolean above = false;
         while (i < t.size()) {
             String key = t.get(i++);
@@ -107,9 +132,12 @@ public final class ChannelPostParser {
                 }
                 case "SL" -> sl = once(sl, "stop loss", t, i++);
                 case "TGT" -> {
-                    target = once(target, "target", t, i++);
+                    if (!targets.isEmpty()) {
+                        throw new CallPilotException("more than one target line");
+                    }
+                    targets.add(number("target", t, i++));
                     while (i + 1 < t.size() && t.get(i).equals("/")) {
-                        number("target", t, i + 1);
+                        targets.add(number("target", t, i + 1));
                         i += 2;
                     }
                 }
@@ -120,13 +148,18 @@ public final class ChannelPostParser {
                 }
             }
         }
-        if (entry == null || sl == null || target == null) {
+        if (entry == null || sl == null || targets.isEmpty()) {
             throw new CallPilotException("no " + (sl == null ? "stop loss" : entry == null ? "entry price" : "target"));
         }
-        if (sl.compareTo(entry) >= 0 || target.compareTo(entry) <= 0) {
+        if (sl.compareTo(entry) >= 0 || targets.get(0).compareTo(entry) <= 0) {
             throw new CallPilotException("the stop loss must be below the entry and the target above it");
         }
-        return new Command.Buy(symbol, entry, sl, target, null, null, null, above);
+        for (int k = 1; k < targets.size(); k++) {
+            if (targets.get(k).compareTo(targets.get(k - 1)) <= 0) {
+                throw new CallPilotException("the targets must rise: " + targets);
+            }
+        }
+        return new Command.Buy(symbol, entry, sl, targets.get(0), null, null, null, above, null, null, targets, Tag.of(text));
     }
 
     private static BigDecimal once(BigDecimal before, String name, List<String> t, int i) {

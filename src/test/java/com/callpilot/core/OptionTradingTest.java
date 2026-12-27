@@ -192,7 +192,7 @@ class OptionTradingTest {
     }
 
     @Test
-    void sensexExitActsOnlyWhenExactlyOneSensexTradeIsOpen() {
+    void sensexExitActsOnlyWhenExactlyOneSensexTradeIsOpenAndNeverFromTheChannel() {
         start("20000", 2, SampleContracts.list());
         market.put(SENSEX_CE, bd("420"));
         market.put("SENSEX26DEC82500CE", bd("300"));
@@ -200,11 +200,12 @@ class OptionTradingTest {
         say("BUY SENSEX 82500 CE AT 300 SL 270 TGT 360");
         assertEquals(2, store.saved.size());
         assertEquals(Set.of("SENSEX"), engine.liveCalls().keySet()); // channel posts know both as SENSEX
-        post("Sensex exit");
-        assertTrue(last().contains("2 trades are active for SENSEX"), last());
+        assertTrue(say("EXIT SENSEX").contains("2 trades are active for SENSEX"));
         assertTrue(store.saved.stream().allMatch(c -> c.status == TradeCall.Status.OPEN));
         say("EXIT SENSEX 82500 CE");
-        post("Sensex exit");
+        post("Sensex exit"); // channel posts never sell
+        assertEquals(TradeCall.Status.OPEN, store.saved.get(0).status);
+        say("EXIT SENSEX");
         assertTrue(store.saved.stream().allMatch(c -> c.status == TradeCall.Status.CLOSED));
     }
 
@@ -269,7 +270,7 @@ class OptionTradingTest {
                 "BUY option SENSEX 82000 CE, expiry nearest that has not passed",
                 "entry ₹420.00, stop loss ₹380.00, target ₹500.00",
                 "contract: SENSEX 82000 CE 31 DEC 2026 · BFO · lot 20 · token 1001",
-                "between ₹415.80 and ₹424.20 (1%)",
+                "from ₹415.80 to ₹424.20",
                 "size at the entry: 1 lot (20), cost ₹8,400.00, risk ₹800.00",
                 "at ₹500.00 nothing is sold (1 lot)", "checks: all pass now");
         assertEquals(TradeCall.Status.OPEN, call().status);
@@ -286,7 +287,7 @@ class OptionTradingTest {
         post("Sensex 82000 ce\nBuy 420\nTgt 500");
         assertPlan("not clear enough: no stop loss", "Nothing will be done");
         post("Good morning, market looks strong");
-        assertPlan("Not a call and not about an open trade");
+        assertPlan("Not a call and not an update");
         say("hello bhai");
         assertPlan("not understood");
         assertTrue(store.saved.isEmpty());
@@ -296,13 +297,15 @@ class OptionTradingTest {
     void planForStocksExitsAndHalves() {
         market.put("TATASTEEL", bd("150"));
         say("BUY TATASTEEL ENTRY 150 SL 146 TARGET 158");
-        assertPlan("BUY stock TATASTEEL", "between ₹149.55 and ₹150.45 (0.3%)", "size at the entry: 66 shares, cost ₹9,900.00");
+        assertPlan("BUY stock TATASTEEL", "from ₹149.55 to ₹150.45", "size at the entry: 66 shares, cost ₹9,900.00");
         say("HALF TATASTEEL");
         assertPlan("Sell 33 of TATASTEEL at the current price (now ₹150.00), keep 33");
         say("EXIT TATASTEEL");
         market.put(SENSEX_CE, bd("420"));
         post(EXAMPLE);
         post("Sensex exit");
+        assertPlan("Not a call and not an update");
+        say("EXIT SENSEX");
         assertPlan("Sell all 1 lot (20) of SENSEX 82000 CE 31 DEC 2026 at the current price (now ₹420.00)");
         say("EXIT SENSEX");
         assertPlan("Nothing: There is no active trade in SENSEX");

@@ -199,11 +199,12 @@ class TradingEngineTest {
         assertMoney("150.10", call().main().buyPrice);
         channel.onPost("EDIT", "BUY TATASTEEL ABOVE 150 SL 147 TGT 158/165", now);
         assertMoney("146", call().main().stop);
+        // Updates from the channel are never traded: "book half" and "exit" posts change nothing.
         channel.onPost("NEW", "TATASTEEL book half", now);
-        channel.onPost("NEW", "TATASTEEL book half", now);
-        assertEquals(61, call().main().openQuantity);
         channel.onPost("NEW", "EXIT TATASTEEL", now);
-        assertEquals(TradeCall.Status.CLOSED, call().status);
+        assertEquals(call().main().quantity, call().main().openQuantity);
+        assertEquals(TradeCall.Status.OPEN, call().status);
+        engine.exit("TATASTEEL");
         channel.onPost("NEW", "BUY TATASTEEL ABOVE 150 SL 146 TGT 158", now.minusSeconds(61));
         assertTrue(sent.get(sent.size() - 1).contains("too old"));
     }

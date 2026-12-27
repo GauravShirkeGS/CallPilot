@@ -22,8 +22,14 @@ public class TradeCall {
     public BigDecimal entry;
     /** Never fill below the entry. */
     public boolean entryAbove;
+    /** Top of an entry range such as "170 - 180" (buy only from 170 to 180), else null. */
+    public BigDecimal entryHigh;
     public BigDecimal stopLoss;
+    /** The first target. */
     public BigDecimal target;
+    /** Every target of the call, lowest first. */
+    public java.util.List<BigDecimal> targets = new ArrayList<>();
+    public Tag tag = Tag.NORMAL;
     public ExitRule rule;
     public BigDecimal trail;
     public String reason;

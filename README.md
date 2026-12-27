@@ -109,11 +109,32 @@ are both running, new posts are traded on paper, for example `BUY TATASTEEL ABOV
 To load older posts once, for the dry run and the dashboard: `python reader.py history 3000` (in `reader\` with the
 venv active). They are saved as HISTORY and never traded. Running it again only adds posts not saved yet.
 
-- The first target is used. ABOVE means it never buys below that price.
-- A post is only traded if every word and number is understood. Otherwise the bot tells you why it was skipped.
-- `EXIT TATASTEEL` sells everything. "book half" or "book partial" with the stock name sells half, once.
-- Other posts about an open trade are forwarded to you with Sell now / Sell half buttons.
-- Edited, deleted and older posts never change or start a trade. Option and futures calls are refused.
+The channel's option layout is read in any letter case, with emojis, dashes and spaces, for example:
+
+```
+Sensex 82700 pe            Sensex 82400 pe                    ☄️ CRUDEOIL 7600PE☄️
+Buy - 160 ++               Buy - 170 - 180++                  Above🔼 -  320
+Tg - 180 / 200 ++          Tg - 220 / 250 ++                  TRG🎯 - 350/365/390+
+Sl 100                     Sl 120                             SL🚫- 260
+                           Risky trade use low quantity       EX - JAN
+```
+
+- **Entry:** BUY or ABOVE. `160 ++` (or ABOVE 160): from 160 up to 2% higher (`above-max-percent`).
+  `170 - 180`: only from 170 to 180. A plain `Buy 160`: within 1% either side (`option-entry-tolerance-percent`).
+- **Targets:** TG, TGT, TRG or TARGET; all are saved, the first is used for now. A `+` after a target is ignored.
+- **Contract:** `SENSEX 82700 PE` or joined `82700PE`. No expiry: the nearest valid expiry, today included.
+  `EX 15 JN`: 15 January. `EX - JAN`: January's monthly expiry (the last expiry of that month). A stated expiry
+  is never replaced by another.
+- **Tags:** "risky", "high risk", "low quantity" mark a call RISKY; "btst", "stbt", "overnight", "carry",
+  "positional" mark it BTST. BTST wins when both appear.
+- **Refused, with the reason:** commodities (CRUDEOIL and other MCX names), CALL/PUT instead of CE/PE, calls split
+  over several posts (the channel's older layout), and anything else not fully understood.
+- **Updates are never traded and send no alert:** "Active", plain numbers, "First tg done", "Book your proffit",
+  "110 to 140", "Sl hit", "SL UPDATE 80". They are saved as the channel's claimed result, linked to their call when
+  the post is a reply to it (or, without a reply, when only one call was posted that day); otherwise unlinked.
+  CallPilot only uses its own prices.
+- Every post is saved in `channel_post_result` with what was understood, the decision and the reason.
+- Edited, deleted and older (HISTORY) posts never change or start a trade.
 
 ## 6. Live prices from Angel One (still paper trading)
 

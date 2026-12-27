@@ -30,6 +30,8 @@ public record CallPilotProperties(
         BigDecimal totalCapital,
         int maxOpenTrades,
         BigDecimal optionEntryTolerancePercent,
+        /** "160 ++" or ABOVE on an option: buy up to this many percent above the entry. */
+        BigDecimal aboveMaxPercent,
         Options options,
         Telegram telegram,
         /** simulated (default) or angelone. */
@@ -81,6 +83,7 @@ public record CallPilotProperties(
         return new Settings(riskPerTrade, maxDailyLoss, maxTradesPerDay, maxCapitalPerTrade, entryTolerancePercent,
                 entryExpiryMinutes, maxMessageAgeSeconds, defaultExitRule, enforceMarketHours || live,
                 LocalTime.parse(marketOpen), LocalTime.parse(lastEntry), close, holidayDates(),
-                totalCapital, maxOpenTrades, optionEntryTolerancePercent);
+                totalCapital, maxOpenTrades, optionEntryTolerancePercent,
+                aboveMaxPercent == null ? BigDecimal.valueOf(2) : aboveMaxPercent);
     }
 }

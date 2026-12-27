@@ -1,24 +1,32 @@
 package com.callpilot.app;
 
+import com.callpilot.core.ChannelPost;
+import com.callpilot.core.Claim;
 import com.callpilot.core.Contract;
 import com.callpilot.core.ExitRule;
 import com.callpilot.core.OptionType;
+import com.callpilot.core.PostLog;
 import com.callpilot.core.Position;
 import com.callpilot.core.Stock;
 import com.callpilot.core.Store;
+import com.callpilot.core.Tag;
 import com.callpilot.core.TradeCall;
+import java.math.BigDecimal;
 import java.sql.Date;
 import java.sql.ResultSet;
 import java.sql.SQLException;
 import java.sql.Timestamp;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.Arrays;
 import java.util.List;
+import java.util.Optional;
 import java.util.UUID;
+import java.util.stream.Collectors;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
-public class JdbcStore implements Store {
+public class JdbcStore implements Store, PostLog {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
 
@@ -36,8 +44,8 @@ public class JdbcStore implements Store {
                     INSERT INTO trade_call (id, trade_date, symbol, entry, stop_loss, target, exit_rule, trail, reason,
                                             raw_message, risk_budget, status, note, last_price, created_at, entry_above,
                                             instrument, underlying, strike, option_type, expiry, lot_size, exchange, token,
-                                            unreliable)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                            unreliable, entry_high, targets, tag)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (id) DO UPDATE
                     SET status = EXCLUDED.status, note = EXCLUDED.note, last_price = EXCLUDED.last_price,
                         unreliable = EXCLUDED.unreliable""",
@@ -46,7 +54,9 @@ public class JdbcStore implements Store {
                     o == null ? "EQ" : "OPT", o == null ? null : o.underlying(), o == null ? null : o.strike(),
                     o == null ? null : o.type().name(), o == null ? null : Date.valueOf(o.expiry()), c.lotSize(),
                     o != null ? o.exchange() : s != null ? s.exchange() : null,
-                    o != null ? o.token() : s != null ? s.token() : null, c.unreliable);
+                    o != null ? o.token() : s != null ? s.token() : null, c.unreliable, c.entryHigh,
+                    c.targets.isEmpty() ? null : c.targets.stream().map(BigDecimal::toPlainString).collect(Collectors.joining("/")),
+                    c.tag.name());
             List<Object[]> rows = c.positions.stream().map(p -> new Object[] {
                     p.id, c.id, p.main, p.rule.name(), p.quantity, p.openQuantity, p.buyPrice, p.initialStop, p.stop,
                     p.target, p.trail, p.high, p.halfBooked, p.gross, p.charges, p.exitReason,
@@ -124,14 +134,53 @@ public class JdbcStore implements Store {
 
     // ---- Channel posts ----------------------------------------------------------------------
 
-    public record ChannelPost(long id, String kind, String body, Instant postedAt) {}
-
+    /** New posts to act on. HISTORY posts (loaded later by "reader.py history") are never returned, so never traded. */
     public List<ChannelPost> newChannelPosts() {
         return jdbc.query("""
-                SELECT id, kind, body, posted_at FROM channel_post_event
+                SELECT id, channel_id, message_id, reply_to_id, kind, body, posted_at FROM channel_post_event
                 WHERE id > (SELECT last_channel_event_id FROM app_state WHERE id = 1) AND kind IN ('NEW', 'EDIT')
-                ORDER BY id LIMIT 50""", (rs, i) -> new ChannelPost(rs.getLong("id"), rs.getString("kind"),
-                rs.getString("body"), rs.getTimestamp("posted_at").toInstant()));
+                ORDER BY id LIMIT 50""", (rs, i) -> post(rs));
+    }
+
+    static ChannelPost post(ResultSet rs) throws SQLException {
+        long reply = rs.getLong("reply_to_id");
+        Timestamp posted = rs.getTimestamp("posted_at");
+        return new ChannelPost(rs.getLong("id"), rs.getLong("channel_id"), rs.getLong("message_id"),
+                rs.wasNull() ? null : reply, rs.getString("kind"), rs.getString("body"),
+                posted == null ? null : posted.toInstant());
+    }
+
+    // ---- What was decided for each post (PostLog) ---------------------------------------------
+
+    @Override
+    public void save(PostLog.Entry e) {
+        ChannelPost p = e.post();
+        Claim c = e.claim();
+        jdbc.update("""
+                INSERT INTO channel_post_result (event_id, channel_id, message_id, posted_at, kind, tag, understood, decision,
+                                                 reason, call_id, linked_event_id, claim_summary, claim_price, claim_from,
+                                                 claim_to, claim_targets_done, claim_all_targets, claim_sl_hit, claim_sl_update)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (event_id) DO NOTHING""",
+                p.eventId(), p.channelId(), p.messageId(), p.postedAt() == null ? null : Timestamp.from(p.postedAt()),
+                e.kind(), e.tag() == null ? null : e.tag().name(), e.understood(), e.decision(), e.reason(), e.callId(),
+                e.linkedEvent(), c == null ? null : c.summary(), c == null ? null : c.price(), c == null ? null : c.from(),
+                c == null ? null : c.to(), c == null ? null : c.targetsDone(), c == null ? null : c.allTargets(),
+                c == null ? null : c.slHit(), c == null ? null : c.slUpdate());
+    }
+
+    @Override
+    public Optional<Long> callEvent(long channelId, long messageId) {
+        return jdbc.query("""
+                SELECT event_id FROM channel_post_result WHERE channel_id = ? AND message_id = ? AND kind IN ('CALL', 'REFUSED')
+                ORDER BY event_id LIMIT 1""", (rs, i) -> rs.getLong(1), channelId, messageId).stream().findFirst();
+    }
+
+    @Override
+    public List<Long> callEvents(long channelId, Instant from, Instant upTo) {
+        return jdbc.query("""
+                SELECT event_id FROM channel_post_result WHERE channel_id = ? AND kind IN ('CALL', 'REFUSED')
+                  AND posted_at >= ? AND posted_at <= ? ORDER BY posted_at, event_id""",
+                (rs, i) -> rs.getLong(1), channelId, Timestamp.from(from), Timestamp.from(upTo));
     }
 
     public void markChannelPost(long id) {
@@ -157,6 +206,11 @@ public class JdbcStore implements Store {
         c.lastPrice = rs.getBigDecimal("last_price");
         c.createdAt = rs.getTimestamp("created_at").toInstant();
         c.unreliable = rs.getBoolean("unreliable");
+        c.entryHigh = rs.getBigDecimal("entry_high");
+        String targets = rs.getString("targets");
+        c.targets = targets == null ? new java.util.ArrayList<>(List.of(c.target))
+                : Arrays.stream(targets.split("/")).map(BigDecimal::new).collect(Collectors.toCollection(java.util.ArrayList::new));
+        c.tag = Tag.valueOf(rs.getString("tag"));
         if (rs.getString("instrument").equals("EQ") && rs.getString("token") != null) {
             c.stock = new Stock(c.symbol, rs.getString("exchange"), rs.getString("token"), c.symbol + "-EQ", null);
         }

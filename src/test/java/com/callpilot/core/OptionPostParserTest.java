@@ -8,7 +8,7 @@ import static org.junit.jupiter.api.Assertions.assertTrue;
 
 import com.callpilot.core.ChannelPostParser.Result;
 import java.math.BigDecimal;
-import java.util.Set;
+import java.util.List;
 import org.junit.jupiter.api.Test;
 
 class OptionPostParserTest {
@@ -42,9 +42,12 @@ class OptionPostParserTest {
 
     @Test
     void readsAboveBuyLastAndSeveralTargets() {
-        Command.Buy expected = buy(spec("SENSEX", "82000", OptionType.CE), "420", "380", "500", true);
-        assertEquals(expected, parser.parse("BUY SENSEX 82000 CE ABOVE 420 SL 380 TGT 500/550/600"));
-        assertEquals(expected, parser.parse("Sensex 82000 CE\nAbove 420\nSL 380\nTargets 500 / 550\nBuy"));
+        Command.OptionSpec s = spec("SENSEX", "82000", OptionType.CE);
+        assertEquals(new Command.Buy(s.label(), bd("420"), bd("380"), bd("500"), null, null, null, true, s, null,
+                List.of(bd("500"), bd("550"), bd("600")), Tag.NORMAL),
+                parser.parse("BUY SENSEX 82000 CE ABOVE 420 SL 380 TGT 500/550/600"));
+        assertEquals(List.of(bd("500"), bd("550")),
+                parser.parse("Sensex 82000 CE\nAbove 420\nSL 380\nTargets 500 / 550\nBuy").targets());
     }
 
     @Test
@@ -92,7 +95,11 @@ class OptionPostParserTest {
                 "SENSEX 82000 CE BUY 420 SL 380 TGT 500 2 LOTS",
                 "SENSEX 82000 CE 420 SL 380 TGT 500 BUY",
                 "BUY SENSEX 82000 CE BUY 420 SL 380 TGT 500",
-                "SENSEX 82000 CE BUY 420-425 SL 380 TGT 500",
+                "SENSEX 82000 CE BUY 425-420 SL 380 TGT 500",
+                "SENSEX 82000 CE BUY 420 SL 380 TGT 500 / 450",
+                "SENSEX 82000 CE BUY 420 SL 380 + TGT 500",
+                "SENSEX 82000 CE BUY 420 SL 380 TGT 500 EX NEXT",
+                "SENSEX 82000 CE 7 JAN BUY 420 SL 380 TGT 500 EX 14 JAN",
                 "SENSEX CE BUY 420 SL 380 TGT 500",
                 "82000 CE BUY 420 SL 380 TGT 500",
                 "BUY 82000 CE AT 420 SL 380 TGT 500"}) {
@@ -103,14 +110,14 @@ class OptionPostParserTest {
     @Test
     void channelPostsAreRoutedAndRefusedWithAReason() {
         ChannelPostParser channel = new ChannelPostParser();
-        Result call = channel.parse("Sensex 82000 ce\nBuy 420\nTgt 500\nSl 380", Set.of());
+        Result call = channel.parse("Sensex 82000 ce\nBuy 420\nTgt 500\nSl 380");
         assertEquals("SENSEX", ((Result.Call) call).buy().option().underlying());
-        Result refused = channel.parse("Sensex 82000 ce\nBuy 420\nTgt 500", Set.of());
+        Result refused = channel.parse("Sensex 82000 ce\nBuy 420\nTgt 500");
         assertTrue(((Result.Refused) refused).why().contains("stop loss"));
-        assertEquals(new Result.ExitAll("SENSEX"), channel.parse("Sensex exit", Set.of("SENSEX")));
-        assertEquals(new Result.ExitAll("SENSEX"), channel.parse("EXIT SENSEX", Set.of("SENSEX")));
-        assertEquals(new Result.BookHalf("SENSEX"), channel.parse("Sensex target done, book half", Set.of("SENSEX")));
-        assertInstanceOf(Result.Mention.class, channel.parse("Sensex 82000 ce exit", Set.of("SENSEX")));
+        // Exit and book-half posts from the channel are never traded any more.
+        assertInstanceOf(Result.Ignored.class, channel.parse("Sensex exit"));
+        assertInstanceOf(Result.Ignored.class, channel.parse("EXIT SENSEX"));
+        assertInstanceOf(Result.Refused.class, channel.parse("Sensex 82000 ce exit"));
     }
 
     @Test

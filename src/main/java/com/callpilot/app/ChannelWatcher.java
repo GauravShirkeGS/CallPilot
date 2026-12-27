@@ -1,6 +1,7 @@
 package com.callpilot.app;
 
 import com.callpilot.core.ChannelHandler;
+import com.callpilot.core.ChannelPost;
 import com.callpilot.core.TradingEngine;
 import org.springframework.scheduling.annotation.Scheduled;
 import org.springframework.stereotype.Component;
@@ -13,15 +14,15 @@ public class ChannelWatcher {
 
     public ChannelWatcher(JdbcStore store, TradingEngine engine, TelegramBot bot) {
         this.store = store;
-        this.handler = new ChannelHandler(engine, bot);
+        this.handler = new ChannelHandler(engine, bot, store);
     }
 
     @Scheduled(fixedDelay = 200)
     public void check() {
-        for (JdbcStore.ChannelPost p : store.newChannelPosts()) {
+        for (ChannelPost p : store.newChannelPosts()) {
             // Marked first: after a crash a post may be missed, but it can never be traded twice.
-            store.markChannelPost(p.id());
-            handler.onPost(p.kind(), p.body(), p.postedAt());
+            store.markChannelPost(p.eventId());
+            handler.onPost(p);
         }
     }
 }
