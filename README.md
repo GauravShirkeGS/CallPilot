@@ -240,12 +240,23 @@ after it. Send different messages and compare the PLAN with what you meant.
 ## How it decides
 
 - **Buy:** only within 0.3% of ENTRY for stocks and 1% for options. Otherwise it waits up to 30 minutes, then gives up.
-- **Quantity:** risk per trade / (entry - stop loss), limited by the capital per trade, the free total capital and the
-  daily loss left. Options in whole lots.
-- **Limits (virtual account, in `application.yml`):** total capital ₹10,000, 1 trade at a time, up to ₹10,000 and a
-  ₹1,000 loss at the stop per trade, ₹2,000 loss per day, no daily trade count. Each can be overridden with an
-  environment variable: `TOTAL_CAPITAL`, `MAX_OPEN_TRADES`, `MAX_CAPITAL_PER_TRADE`, `RISK_PER_TRADE`,
-  `MAX_DAILY_LOSS`, `MAX_TRADES_PER_DAY` (0 = no limit), `OPTION_ENTRY_TOLERANCE_PERCENT`.
+- **One account, SMALL** (`callpilot.account` in `application.yml`):
+  - capital ₹15,000. **total** = 15,000 + every realised result after charges. **purse** = the lower of 15,000 and
+    the total; anything above 15,000 is shown as **set aside** and never traded.
+  - 1 lot per trade (a stock's lot is 1 share), 1 trade at a time, at most 3 trades a day.
+  - a trade is taken only if 1 lot risks at most ₹2,100 at its stop loss, fits what is left of the ₹2,100 daily loss
+    limit (today's losses plus what open trades could still lose), and its cost fits the purse. Risk is counted from
+    the entry, or from the top for a range ("170 - 180" → 180) and for "160 ++" (→ 163.20).
+  - when a trade closes and the total is ₹10,500 or less, new trades stop until you send `RESUME`. It survives a
+    restart. `RESUME` also clears `STOP ALL`.
+  - NORMAL and RISKY calls are traded and kept apart by their tag. BTST and commodity calls are not.
+  - `full-enabled: false`: the FULL account is not built, and `true` stops the start with that message.
+  - environment overrides: `ACCOUNT_CAPITAL`, `ACCOUNT_FLOOR`, `LOTS_PER_TRADE`, `MAX_OPEN_TRADES`,
+    `MAX_TRADES_PER_DAY` (0 = no count), `MAX_RISK_PER_TRADE`, `MAX_DAILY_LOSS`, `OPTION_ENTRY_TOLERANCE_PERCENT`.
+- **WATCH ONLY:** a call the account does not take - BTST, a stock call, or one skipped by a limit above (open trade,
+  3 a day, risk, purse, floor, STOP ALL) - is still followed with live prices and 1 lot, to record what it would have
+  made. It is never the account's money, never counts in its limits or results, sends no buy or sell alerts, and
+  closes at square-off (BTST too). Saved with `watch_only = true` and the reason in `watch_reason`.
 - **Exit `HALF` (default):** the stop moves to the buy price once profit equals the risk; half is sold at the
   target; the rest follows the highest price at a fixed distance.
 - **Other exits:** add `EXIT FULL`, `EXIT TRAIL 4` or `EXIT MANUAL` to a call.

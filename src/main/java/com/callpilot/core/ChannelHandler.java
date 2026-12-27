@@ -62,7 +62,8 @@ public class ChannelHandler {
             try {
                 TradingEngine.Accepted a = engine.accept(buy, text, post.postedAt());
                 notifier.send("Channel call " + buy.symbol() + ": " + a.message(), null);
-                log.save(new PostLog.Entry(post, "CALL", buy.tag(), understood, "ACCEPTED", a.message(), a.callId(), null, null));
+                log.save(new PostLog.Entry(post, "CALL", buy.tag(), understood, a.watchOnly() ? "WATCH ONLY" : "ACCEPTED",
+                        a.message(), a.callId(), null, null));
             } catch (CallPilotException e) {
                 notifier.send("Channel post not used: " + e.getMessage() + "\n\n" + text, null);
                 log.save(new PostLog.Entry(post, "CALL", buy.tag(), understood, "REFUSED", e.getMessage(), null, null, null));

@@ -15,6 +15,22 @@ public interface Store {
 
     void setStopped(boolean stopped);
 
+    /** True after the account total fell to the floor. Only RESUME clears it. */
+    default boolean isPaused() {
+        return false;
+    }
+
+    default void setPaused(boolean paused) {
+    }
+
+    /**
+     * The account's realised result after charges: closed calls traded before the given day. Watch-only and
+     * UNRELIABLE calls are left out.
+     */
+    default BigDecimal accountResultBefore(LocalDate day) {
+        return BigDecimal.ZERO;
+    }
+
     /** Finished comparison positions, oldest first, only for calls where every rule has finished. */
     List<RuleResult> ruleResults();
 

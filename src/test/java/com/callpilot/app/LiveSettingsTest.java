@@ -20,9 +20,42 @@ import org.junit.jupiter.api.Test;
 
 class LiveSettingsTest {
     private static CallPilotProperties props(String feed, boolean enforce, String squareOff) {
+        return props(null, feed, enforce, squareOff);
+    }
+
+    private static CallPilotProperties props(CallPilotProperties.Account account, String feed, boolean enforce,
+                                             String squareOff) {
         BigDecimal one = BigDecimal.ONE;
-        return new CallPilotProperties(one, one, 0, one, one, 30, 60, ExitRule.HALF_TRAIL, enforce, "09:15", "15:00",
-                squareOff, List.of("2026-12-25"), 0.15, one, 1, one, null, null, null, feed, null);
+        return new CallPilotProperties(account, one, one, one, 30, 60, ExitRule.HALF_TRAIL, enforce, "09:15", "15:00",
+                squareOff, List.of("2026-12-25"), 0.15, null, null, feed, null);
+    }
+
+    private static CallPilotProperties.Account account(Boolean fullEnabled) {
+        return new CallPilotProperties.Account(null, null, null, null, null, null, null, null, null, null, fullEnabled);
+    }
+
+    @Test
+    void anEmptyAccountSectionGivesTheOwnersRules() {
+        Settings s = props(account(false), null, false, "15:10").toSettings();
+        assertEquals("SMALL", s.accountName());
+        assertEquals(0, new BigDecimal("15000").compareTo(s.capital()));
+        assertEquals(0, new BigDecimal("10500").compareTo(s.floor()));
+        assertEquals(1, s.lotsPerTrade());
+        assertEquals(1, s.maxOpenTrades());
+        assertEquals(3, s.maxTradesPerDay());
+        assertEquals(0, new BigDecimal("2100").compareTo(s.maxRiskPerTrade()));
+        assertEquals(0, new BigDecimal("2100").compareTo(s.maxDailyLoss()));
+        assertEquals(java.util.Set.of(com.callpilot.core.Tag.NORMAL, com.callpilot.core.Tag.RISKY), s.tradeTags());
+        assertFalse(s.tradeStocks());
+    }
+
+    @Test
+    void fullCannotBeTurnedOn() {
+        IllegalStateException e = assertThrows(IllegalStateException.class,
+                () -> props(account(true), null, false, "15:10").toSettings());
+        assertTrue(e.getMessage().contains("FULL account is not built"), e.getMessage());
+        assertThrows(IllegalArgumentException.class, () -> Settings.builder()
+                .tradeTags(java.util.Set.of(com.callpilot.core.Tag.BTST)).build());
     }
 
     @Test

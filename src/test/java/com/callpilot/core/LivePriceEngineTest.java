@@ -103,9 +103,9 @@ class LivePriceEngineTest {
     }
 
     private void start() {
-        Settings settings = new Settings(bd("1000"), bd("2000"), 0, bd("10000"), bd("0.3"), 30, 60,
-                ExitRule.HALF_TRAIL, true, LocalTime.of(9, 15), LocalTime.of(15, 0), LocalTime.of(15, 10),
-                Set.of(LocalDate.of(2026, 12, 25)), bd("10000"), 1, bd("1.0"));
+        Settings settings = Settings.builder().capital(bd("10000")).floor(BigDecimal.ZERO).maxTradesPerDay(0)
+                .maxRiskPerTrade(bd("1000")).maxDailyLoss(bd("2000")).tradeStocks(true).enforceMarketHours(true)
+                .holidays(Set.of(LocalDate.of(2026, 12, 25))).build();
         ContractList book = new ContractList(SampleContracts.TODAY, SampleContracts.ALL,
                 List.of(new Stock("TATASTEEL", "NSE", "3499", "TATASTEEL-EQ", bd("0.01"))));
         Clock clock = new Clock() {

@@ -44,8 +44,8 @@ public class JdbcStore implements Store, PostLog {
                     INSERT INTO trade_call (id, trade_date, symbol, entry, stop_loss, target, exit_rule, trail, reason,
                                             raw_message, risk_budget, status, note, last_price, created_at, entry_above,
                                             instrument, underlying, strike, option_type, expiry, lot_size, exchange, token,
-                                            unreliable, entry_high, targets, tag)
-                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+                                            unreliable, entry_high, targets, tag, watch_only, watch_reason)
+                    VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
                     ON CONFLICT (id) DO UPDATE
                     SET status = EXCLUDED.status, note = EXCLUDED.note, last_price = EXCLUDED.last_price,
                         unreliable = EXCLUDED.unreliable""",
@@ -56,7 +56,7 @@ public class JdbcStore implements Store, PostLog {
                     o != null ? o.exchange() : s != null ? s.exchange() : null,
                     o != null ? o.token() : s != null ? s.token() : null, c.unreliable, c.entryHigh,
                     c.targets.isEmpty() ? null : c.targets.stream().map(BigDecimal::toPlainString).collect(Collectors.joining("/")),
-                    c.tag.name());
+                    c.tag.name(), c.watchOnly, c.watchReason);
             List<Object[]> rows = c.positions.stream().map(p -> new Object[] {
                     p.id, c.id, p.main, p.rule.name(), p.quantity, p.openQuantity, p.buyPrice, p.initialStop, p.stop,
                     p.target, p.trail, p.high, p.halfBooked, p.gross, p.charges, p.exitReason,
@@ -100,11 +100,29 @@ public class JdbcStore implements Store, PostLog {
     }
 
     @Override
+    public boolean isPaused() {
+        return Boolean.TRUE.equals(jdbc.queryForObject("SELECT paused FROM app_state WHERE id = 1", Boolean.class));
+    }
+
+    @Override
+    public void setPaused(boolean paused) {
+        jdbc.update("UPDATE app_state SET paused = ? WHERE id = 1", paused);
+    }
+
+    @Override
+    public BigDecimal accountResultBefore(LocalDate day) {
+        return jdbc.queryForObject("""
+                SELECT coalesce(sum(p.gross - p.charges), 0) FROM position p JOIN trade_call c ON c.id = p.call_id
+                WHERE p.is_main AND c.status = 'CLOSED' AND NOT c.watch_only AND NOT c.unreliable AND c.trade_date < ?""",
+                BigDecimal.class, Date.valueOf(day));
+    }
+
+    @Override
     public List<RuleResult> ruleResults() {
         return jdbc.query("""
                 SELECT p.exit_rule, p.gross - p.charges AS net
                 FROM position p JOIN trade_call c ON c.id = p.call_id
-                WHERE NOT p.is_main AND NOT c.unreliable
+                WHERE NOT p.is_main AND NOT c.unreliable AND NOT c.watch_only
                   AND NOT EXISTS (SELECT 1 FROM position o WHERE o.call_id = c.id AND o.open_quantity > 0)
                 ORDER BY c.created_at""",
                 (rs, i) -> new RuleResult(ExitRule.valueOf(rs.getString("exit_rule")), rs.getBigDecimal("net")));
@@ -211,6 +229,8 @@ public class JdbcStore implements Store, PostLog {
         c.targets = targets == null ? new java.util.ArrayList<>(List.of(c.target))
                 : Arrays.stream(targets.split("/")).map(BigDecimal::new).collect(Collectors.toCollection(java.util.ArrayList::new));
         c.tag = Tag.valueOf(rs.getString("tag"));
+        c.watchOnly = rs.getBoolean("watch_only");
+        c.watchReason = rs.getString("watch_reason");
         if (rs.getString("instrument").equals("EQ") && rs.getString("token") != null) {
             c.stock = new Stock(c.symbol, rs.getString("exchange"), rs.getString("token"), c.symbol + "-EQ", null);
         }

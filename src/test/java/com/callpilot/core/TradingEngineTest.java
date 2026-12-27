@@ -40,9 +40,10 @@ class TradingEngineTest {
     }
 
     private void restart() {
-        Settings settings = new Settings(bd("500"), bd("1500"), 3, bd("25000"), bd("0.3"), 30, 60,
-                ExitRule.HALF_TRAIL, true, LocalTime.of(9, 15), LocalTime.of(15, 0), LocalTime.of(15, 10),
-                Set.of(LocalDate.of(2026, 12, 25)), bd("1000000"), 0, bd("1.0"));
+        // Stock tests: a fixed 125 shares a trade, risk 500 a trade and 1,500 a day, 3 trades a day.
+        Settings settings = Settings.builder().capital(bd("1000000")).floor(BigDecimal.ZERO).lotsPerTrade(125)
+                .maxOpenTrades(0).maxTradesPerDay(3).maxRiskPerTrade(bd("500")).maxDailyLoss(bd("1500"))
+                .tradeStocks(true).enforceMarketHours(true).holidays(Set.of(LocalDate.of(2026, 12, 25))).build();
         PriceFeed feed = new PriceFeed() {
             public void watch(String s, BigDecimal reference) {}
             public void unwatch(String s) {}
@@ -193,12 +194,14 @@ class TradingEngineTest {
     void channelCallAboveNeverFillsBelowEntry() {
         ChannelHandler channel = new ChannelHandler(engine, (text, id) -> sent.add(text));
         market.put("TATASTEEL", bd("149.90"));
-        channel.onPost("NEW", "BUY TATASTEEL ABOVE 150 SL 146 TGT 158/165", now);
+        // ABOVE counts risk from the top of the entry (150.45): 125 x 3.95 = 493.75, inside the 500 limit.
+        channel.onPost("NEW", "BUY TATASTEEL ABOVE 150 SL 146.5 TGT 158/165", now);
+        assertFalse(call().watchOnly);
         assertNull(call().main());
         price("150.10");
         assertMoney("150.10", call().main().buyPrice);
         channel.onPost("EDIT", "BUY TATASTEEL ABOVE 150 SL 147 TGT 158/165", now);
-        assertMoney("146", call().main().stop);
+        assertMoney("146.5", call().main().stop);
         // Updates from the channel are never traded: "book half" and "exit" posts change nothing.
         channel.onPost("NEW", "TATASTEEL book half", now);
         channel.onPost("NEW", "EXIT TATASTEEL", now);
@@ -226,10 +229,11 @@ class TradingEngineTest {
         engine.onPrices();
         say(CALL.replace("TATASTEEL", "BBB"));
         say(CALL.replace("TATASTEEL", "CCC"));
-        // Limit left: 1500 - 550 (loss with Angel One charges) - 523 (open risk + buy charges) = 426, so the third
-        // trade gets a smaller size: 106 shares at ₹4 risk each.
-        assertEquals(106, call().main().quantity);
-        assertTrue(say(CALL.replace("TATASTEEL", "DDD")).contains("Daily limit"));
+        // Limit left: 1500 - 550 (loss with Angel One charges) - 523 (open risk + buy charges) = 426. The fixed 125
+        // shares risk 500, so the third call is not traded: it is followed as watch only, with 1 share.
+        assertTrue(call().watchOnly);
+        assertTrue(call().watchReason.contains("left of today's loss limit"), call().watchReason);
+        assertEquals(1, call().main().quantity);
     }
 
     @Test
@@ -237,7 +241,8 @@ class TradingEngineTest {
         say(CALL);
         price("130");
         market.put("BBB", bd("150"));
-        assertTrue(say(CALL.replace("TATASTEEL", "BBB")).contains("Not enough risk limit"));
+        String reply = say(CALL.replace("TATASTEEL", "BBB"));
+        assertTrue(reply.startsWith("WATCH ONLY") && reply.contains("left of today's loss limit"), reply);
     }
 
     @Test
@@ -277,9 +282,9 @@ class TradingEngineTest {
         say(CALL);
         assertTrue(say("STOP ALL").contains("Closed 1"));
         restart();
-        assertTrue(say(CALL).contains("blocked by STOP ALL"));
+        assertTrue(say(CALL).contains("blocked by STOP ALL")); // followed as watch only
         say("RESUME");
-        assertEquals("Accepted.", say(CALL));
+        assertEquals("Accepted.", say(CALL)); // the watched copy does not block the account
     }
 
     @Test
@@ -303,11 +308,17 @@ class TradingEngineTest {
     static class MemoryStore implements Store {
         final List<TradeCall> saved = new ArrayList<>();
         boolean stopped;
+        boolean paused;
+        /** The account's result of earlier days, as the database would sum it. */
+        BigDecimal pastResult = BigDecimal.ZERO;
 
         public void save(TradeCall c) { if (!saved.contains(c)) saved.add(c); }
         public List<TradeCall> loadCurrent(LocalDate today) { return List.copyOf(saved); }
         public boolean isStopped() { return stopped; }
         public void setStopped(boolean s) { stopped = s; }
+        public boolean isPaused() { return paused; }
+        public void setPaused(boolean p) { paused = p; }
+        public BigDecimal accountResultBefore(LocalDate day) { return pastResult; }
         public List<RuleResult> ruleResults() { return List.of(); }
     }
 }

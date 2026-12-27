@@ -41,6 +41,13 @@ public class TradeCall {
     public BigDecimal lastPrice;
     public Instant createdAt;
     /**
+     * True for a call the account does not take (BTST, a stock, or skipped by a limit): it follows live prices with 1
+     * lot and records what that would have made, but is never part of the account, its limits or its results.
+     */
+    public boolean watchOnly;
+    /** Why the account did not take a watch-only call. */
+    public String watchReason;
+    /**
      * True when the trade was closed without a valid price, for example an expired option with no live price. Its
      * result is not real, so it is left out of the results.
      */
