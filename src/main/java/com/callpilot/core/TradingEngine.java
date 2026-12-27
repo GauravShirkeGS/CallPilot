@@ -435,7 +435,6 @@ public class TradingEngine {
                     + (refOrNull != null ? refOrNull : call.isOption() ? call.contract.label() : call.symbol));
         }
         main.raiseStop(price);
-        call.positions.stream().filter(p -> !p.main && p.rule == ExitRule.MANUAL && p.isOpen()).forEach(p -> p.raiseStop(price));
         store.save(call);
         return call.name() + " stop loss is now " + rupees(price) + ".";
     }
@@ -672,10 +671,12 @@ public class TradingEngine {
             return;
         }
         LocalDate day = today();
-        call.positions.add(Position.open(true, call.rule, qty, price, call.stopLoss, call.target, call.trail,
+        List<BigDecimal> targets = call.targets == null || call.targets.isEmpty() ? List.of(call.target) : call.targets;
+        call.positions.add(Position.open(true, call.rule, qty, price, call.stopLoss, targets, call.trail,
                 call.lotSize(), call.chargeKind(), day));
+        // The same trade under every exit rule, to compare them on exactly the same calls.
         for (ExitRule rule : ExitRule.values()) {
-            call.positions.add(Position.open(false, rule, qty, price, call.stopLoss, call.target, call.trail,
+            call.positions.add(Position.open(false, rule, qty, price, call.stopLoss, targets, call.trail,
                     call.lotSize(), call.chargeKind(), day));
         }
         call.status = TradeCall.Status.OPEN;
@@ -686,7 +687,8 @@ public class TradingEngine {
                         + " · lot size " + call.lotSize()
                 : qty + " " + call.symbol + " at " + rupees(price);
         tell(call, "PAPER BUY " + what + (call.tag == Tag.RISKY ? " (RISKY)" : "")
-                + "\nStop loss " + rupees(call.stopLoss) + ", target " + rupees(call.target)
+                + "\nStop loss " + rupees(call.stopLoss) + (targets.size() > 1 ? ", targets " : ", target ")
+                + targets.stream().map(TradingEngine::rupees).collect(Collectors.joining(" / "))
                 + "\nExit: " + call.rule.label
                 + "\nAt risk: " + rupees(call.main().openRisk()) + " before charges", call.id);
     }
@@ -747,12 +749,12 @@ public class TradingEngine {
         store.save(call);
     }
 
-    /** Closes the main trade and the "manual exit" comparison. The other rules carry on by themselves. */
+    /** Closes the main trade. The comparison rules carry on by themselves, on live prices only. */
     private void closeByHand(TradeCall call, String reason) {
         BigDecimal price = requirePrice(call);
         call.lastPrice = price;
         for (Position p : call.positions) {
-            if (p.isOpen() && (p.main || p.rule == ExitRule.MANUAL)) {
+            if (p.isOpen() && p.main) {
                 p.sell(p.openQuantity, price, reason, clock.instant());
             }
         }
@@ -767,7 +769,7 @@ public class TradingEngine {
             return;
         }
         Position m = call.main();
-        notifier.send("PAPER SELL " + call.name() + " at " + rupees(m.exitReason.equals("Target") ? m.target : call.lastPrice)
+        notifier.send("PAPER SELL " + call.name() + " at " + rupees(m.lastSellPrice != null ? m.lastSellPrice : call.lastPrice)
                 + "\n" + why + "\nResult after charges: " + rupees(m.net())
                 + "\nToday: " + rupees(realisedToday()) + " · account total " + rupees(total()), null);
         checkFloor();

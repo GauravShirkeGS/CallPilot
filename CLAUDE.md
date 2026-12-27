@@ -14,11 +14,17 @@
 - Options (buying CE/PE only) were added on 24 Dec 2026: `OptionPostParser`, `ContractList`/`ContractBook`,
   `AngelContractBook` (Angel One public instrument file, downloaded daily after 08:30 into `data/`), migration V3.
 
-## Virtual account (owner's decision, 24 Dec 2026; replaces the earlier ₹10,000 / 100 / 300 / 3 / 3300 plan)
-- Total capital ₹10,000; 1 trade open at a time; as many whole lots/shares as fit in ₹10,000 per trade.
-- Risk per trade ₹1,000 at the stop loss; daily loss limit ₹2,000; no daily trade count.
-- Default exit rule: HALF_TRAIL. Stock entry tolerance 0.3%, option entry tolerance 1%.
-- Defaults live in `src/main/resources/application.yml`; environment variables override them.
+## Final rules (owner's decision, 27 Dec 2026; replace all earlier account, risk, RISKY and exit rules)
+- One account, SMALL, capital ₹15,000 (`callpilot.account`). total = 15,000 + net realised result; purse =
+  min(15,000, total); the rest is "set aside". FULL is off (`full-enabled: false`; true refuses to start).
+- 1 lot per trade, 1 open trade at a time, max 3 trades a day. Max risk ₹2,100 per trade (from the top for ranges
+  and "++"), max loss ₹2,100 per day. Total ≤ ₹10,500 after a close: no new trades until RESUME (`app_state.paused`).
+- NORMAL and RISKY traded, results kept apart by tag. BTST and commodities never traded. Stock calls and calls
+  skipped by a limit are WATCH ONLY (1 lot, `watch_only`), never part of the account's results.
+- Exits: T1 (main, sell all at target 1); STEP and PROTECT compared in the background. After T1 the stop is never
+  below the buy price. Only our live prices, never the channel's claims. Old rules FULL/HALF_TRAIL/TRAIL/MANUAL are
+  gone (V7 CHECK).
+- Entry tolerance: stocks 0.3%, options 1%, "160 ++" up to 2% above. All limits in `application.yml`.
 
 ## Rules
 - Paper trading only. Never add code that places, changes or cancels real orders, nor code for orders, GTT, funds,

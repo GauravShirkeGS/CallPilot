@@ -84,7 +84,10 @@ public class JdbcStore implements Store, PostLog {
         for (TradeCall c : calls) {
             c.positions.addAll(jdbc.query("SELECT * FROM position WHERE call_id = ? ORDER BY is_main DESC, exit_rule",
                     (rs, i) -> position(rs), c.id));
-            c.positions.forEach(p -> p.chargeKind = c.chargeKind());
+            c.positions.forEach(p -> {
+                p.chargeKind = c.chargeKind();
+                p.targets = c.targets == null || c.targets.isEmpty() ? List.of(p.target) : List.copyOf(c.targets);
+            });
         }
         return calls;
     }

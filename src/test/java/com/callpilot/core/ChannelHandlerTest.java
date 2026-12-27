@@ -75,7 +75,7 @@ class ChannelHandlerTest {
     @BeforeEach
     void setUp() {
         // The owner's account: SMALL, 15,000, 1 lot, 1 trade at a time, 3 a day, risk 2,100.
-        Settings settings = Settings.builder().mainRule(ExitRule.FULL).build();
+        Settings settings = Settings.builder().build();
         PriceFeed feed = new PriceFeed() {
             public void watch(String s, BigDecimal reference) {}
             public void unwatch(String s) {}

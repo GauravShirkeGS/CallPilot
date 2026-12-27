@@ -175,15 +175,13 @@ class OptionTradingTest {
     }
 
     @Test
-    void oneLotSkipsTheHalfSaleAndTrailsTheFullLot() {
+    void oneLotIsSoldWholeAtTarget1() {
         market.put(SENSEX_CE, bd("420"));
         post(EXAMPLE);
         price(SENSEX_CE, "460");
-        assertMoney("420", call().main().stop); // stop moved to the buy price at 1x risk
+        assertMoney("380", call().main().stop); // T1 keeps the stop until target 1
         assertTrue(say("HALF SENSEX").contains("Only 1 lot"));
         price(SENSEX_CE, "500");
-        assertEquals(20, call().main().openQuantity); // target reached, nothing sold
-        price(SENSEX_CE, "540", "500");
         assertFalse(call().main().isOpen());
         assertMoney("1600", call().main().gross); // (500 - 420) x 20
         assertEquals(TradeCall.Status.CLOSED, call().status);
@@ -195,9 +193,10 @@ class OptionTradingTest {
                 .maxRiskPerTrade(bd("1000")), SampleContracts.list());
         market.put(NIFTY_PE, bd("40"));
         say("BUY NIFTY 26000 PE AT 40 SL 37 TGT 50");
-        price(NIFTY_PE, "50");
-        assertEquals(130, call().main().openQuantity); // 3 lots: 1 lot sold at the target, 2 trailed
-        assertMoney("650", call().main().gross);
+        price(NIFTY_PE, "45");
+        say("HALF NIFTY");
+        assertEquals(130, call().main().openQuantity); // 3 lots: half rounds down to 1 lot
+        assertMoney("325", call().main().gross); // (45 - 40) x 65
     }
 
     @Test

@@ -236,11 +236,11 @@ class LivePriceEngineTest {
             engine.onPrices();
         }
         assertTrue(store.saves - before <= 2, "saves: " + (store.saves - before));
-        // A stop loss that moves is saved at once.
-        feed.trade(SENSEX_CE, "460");
-        int beforeStop = store.saves;
+        // A sale is saved at once.
+        feed.trade(SENSEX_CE, "500");
+        int beforeSale = store.saves;
         engine.onPrices();
-        assertEquals(bd("420"), call().main().stop, "stop moved to the entry at 1R");
-        assertEquals(beforeStop + 1, store.saves);
+        assertTrue(!call().main().isOpen(), "sold at target 1");
+        assertEquals(beforeSale + 1, store.saves);
     }
 }

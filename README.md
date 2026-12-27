@@ -88,12 +88,11 @@ One line works too, in any letter case, with BUY first or last, `ABOVE 420`, and
 - **Expiry:** without a date, the nearest expiry that has not passed (on an expiry day that is today's contract).
   Give a date right after CE/PE for another one: `SENSEX 82000 CE 7 JAN ...` or `... CE 29-12-2026 ...`.
   If that exact contract does not exist, the call is refused with the reason.
-- **Quantity:** whole lots only, as many as the risk per trade, the capital per trade, the total capital and the daily
-  loss left allow. If one lot is already too much, the bot says what one lot costs and risks.
-- **Half sale:** whole lots (3 lots: 1 sold at the target). With 1 lot nothing is sold at the target; the full lot is
-  trailed instead. `HALF` with one lot is refused.
-- **Exits:** `EXIT SENSEX`, `HALF SENSEX` and `SL SENSEX 400` act only when exactly one SENSEX trade is open;
-  otherwise name it: `EXIT SENSEX 82000 CE`. A channel post "Sensex exit" works the same way.
+- **Quantity:** 1 lot per trade (`lots-per-trade`). If 1 lot is over a limit, the call is watch only and the reason
+  says what 1 lot costs or risks, and the limit.
+- **Half sale by hand:** whole lots only, so `HALF` with one lot is refused.
+- **Exits by hand:** `EXIT SENSEX`, `HALF SENSEX` and `SL SENSEX 400` act only when exactly one SENSEX trade is
+  open; otherwise name it: `EXIT SENSEX 82000 CE`. Channel posts never sell: they are saved as claims.
   `PRICE SENSEX 450` sets the simulated premium.
 - **Expiry day:** an option still open at 15:10 on its expiry day is closed, even with market hours off. A contract
   that expires today is not bought after 15:00.
@@ -257,10 +256,14 @@ after it. Send different messages and compare the PLAN with what you meant.
   3 a day, risk, purse, floor, STOP ALL) - is still followed with live prices and 1 lot, to record what it would have
   made. It is never the account's money, never counts in its limits or results, sends no buy or sell alerts, and
   closes at square-off (BTST too). Saved with `watch_only = true` and the reason in `watch_reason`.
-- **Exit `HALF` (default):** the stop moves to the buy price once profit equals the risk; half is sold at the
-  target; the rest follows the highest price at a fixed distance.
-- **Other exits:** add `EXIT FULL`, `EXIT TRAIL 4` or `EXIT MANUAL` to a call.
-- **Comparison:** every call also runs all four rules in the background. The dashboard shows which did best.
+- **Exit `T1` (the main rule):** sell everything at the first target.
+- **Compared in the background on every call** (the account's and the watch-only ones):
+  - `STEP`: target 1 moves the stop to the buy price, target 2 moves it to target 1, and so on; the last target
+    sells all.
+  - `PROTECT`: halfway to target 1 moves the stop to the buy price; target 1 sells all.
+- For every rule: after target 1 the stop is never below the buy price; only our live prices are used, never the
+  channel's claimed results. A sale at a target is booked at the target price; a fall through a stop at the first
+  price at or below it. A bot call may name another rule: `EXIT STEP` or `EXIT PROTECT`.
 
 Limits are in `src/main/resources/application.yml`. Telegram messages cannot change them.
 

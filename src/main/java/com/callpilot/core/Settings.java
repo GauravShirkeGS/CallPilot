@@ -105,7 +105,7 @@ public record Settings(
         private BigDecimal aboveMaxPercent = new BigDecimal("2");
         private int entryExpiryMinutes = 30;
         private int maxMessageAgeSeconds = 60;
-        private ExitRule mainRule = ExitRule.HALF_TRAIL;
+        private ExitRule mainRule = ExitRule.T1;
         private boolean enforceMarketHours = false;
         private LocalTime marketOpen = LocalTime.of(9, 15);
         private LocalTime lastEntry = LocalTime.of(15, 0);

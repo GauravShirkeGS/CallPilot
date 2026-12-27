@@ -35,7 +35,7 @@ callpilot:
   above-max-percent: ${ABOVE_MAX_PERCENT:2}  # options "160 ++" or ABOVE 160: buy from 160 up to this % higher
   entry-expiry-minutes: 30         # give up if the price does not come near ENTRY
   max-message-age-seconds: 60      # ignore old BUY messages, for example after a restart
-  default-exit-rule: HALF_TRAIL    # FULL, HALF_TRAIL, TRAIL or MANUAL
+  default-exit-rule: T1            # T1 (sell all at target 1); STEP and PROTECT are compared in the background
   # Off so you can try simulated prices at any time. Live prices (feed: angelone) always enforce market hours,
   # holidays and the 15:10 close, whatever this says.
   enforce-market-hours: ${ENFORCE_MARKET_HOURS:false}

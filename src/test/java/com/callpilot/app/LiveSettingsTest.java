@@ -26,7 +26,7 @@ class LiveSettingsTest {
     private static CallPilotProperties props(CallPilotProperties.Account account, String feed, boolean enforce,
                                              String squareOff) {
         BigDecimal one = BigDecimal.ONE;
-        return new CallPilotProperties(account, one, one, one, 30, 60, ExitRule.HALF_TRAIL, enforce, "09:15", "15:00",
+        return new CallPilotProperties(account, one, one, one, 30, 60, ExitRule.T1, enforce, "09:15", "15:00",
                 squareOff, List.of("2026-12-25"), 0.15, null, null, feed, null);
     }
 

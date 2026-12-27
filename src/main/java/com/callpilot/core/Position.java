@@ -3,6 +3,7 @@ package com.callpilot.core;
 import java.math.BigDecimal;
 import java.time.Instant;
 import java.time.LocalDate;
+import java.util.List;
 import java.util.UUID;
 
 /**
@@ -21,10 +22,17 @@ public class Position {
     public BigDecimal buyPrice;
     public BigDecimal initialStop;
     public BigDecimal stop;
+    /** Target 1. */
     public BigDecimal target;
+    /** All targets, rising; the first is target. STEP uses them all. */
+    public List<BigDecimal> targets = List.of();
+    /** Not used by the exit rules any more; kept for old rows. */
     public BigDecimal trail;
     public BigDecimal high;
+    /** Not used by the exit rules any more; kept for old rows. */
     public boolean halfBooked;
+    /** The price of the last sale, for the sell message. Not saved. */
+    public BigDecimal lastSellPrice;
     /** Profit on sold shares, before charges. */
     public BigDecimal gross = BigDecimal.ZERO;
     public BigDecimal charges = BigDecimal.ZERO;
@@ -38,6 +46,15 @@ public class Position {
 
     public static Position open(boolean main, ExitRule rule, int qty, BigDecimal price, BigDecimal stop,
                                 BigDecimal target, BigDecimal trail, int lotSize, Charges.Kind kind, LocalDate day) {
+        return open(main, rule, qty, price, stop, List.of(target), trail, lotSize, kind, day);
+    }
+
+    public static Position open(boolean main, ExitRule rule, int qty, BigDecimal price, BigDecimal stop,
+                                List<BigDecimal> targets, BigDecimal trail, int lotSize, Charges.Kind kind, LocalDate day) {
+        if (targets.isEmpty()) {
+            throw new IllegalArgumentException("a position needs at least one target");
+        }
+        BigDecimal target = targets.get(0);
         if (lotSize < 1 || qty % lotSize != 0) {
             throw new IllegalArgumentException("quantity " + qty + " is not a whole number of lots of " + lotSize);
         }
@@ -53,6 +70,7 @@ public class Position {
         p.initialStop = stop;
         p.stop = stop;
         p.target = target;
+        p.targets = List.copyOf(targets);
         p.trail = trail;
         p.high = price;
         p.charges = Charges.buy(kind, price, qty, day);
@@ -89,40 +107,47 @@ public class Position {
             return reason + " hit";
         }
         high = high.max(price);
-        boolean targetReached = price.compareTo(target) >= 0;
+        List<BigDecimal> levels = targets.isEmpty() ? List.of(target) : targets;
+        BigDecimal t1 = levels.get(0);
+        String event = null;
+        // Every rule: once target 1 has been reached, the stop is never below the buy price.
+        if (high.compareTo(t1) >= 0 && stop.compareTo(buyPrice) < 0) {
+            raiseStop(buyPrice);
+            event = "Target 1 reached, stop moved to the buy price";
+        }
         switch (rule) {
-            case FULL -> {
-                if (targetReached) {
-                    sell(openQuantity, target, "Target", now);
-                    return "Target reached";
+            case T1 -> {
+                if (price.compareTo(t1) >= 0) {
+                    sell(openQuantity, t1, "Target 1", now);
+                    return "Target 1 reached";
                 }
             }
-            case TRAIL -> raiseStop(high.subtract(trail));
-            case HALF_TRAIL -> {
-                String event = null;
-                if (price.compareTo(buyPrice.add(buyPrice.subtract(initialStop))) >= 0 && stop.compareTo(buyPrice) < 0) {
+            case PROTECT -> {
+                if (price.compareTo(t1) >= 0) {
+                    sell(openQuantity, t1, "Target 1", now);
+                    return "Target 1 reached";
+                }
+                BigDecimal halfway = buyPrice.add(t1.subtract(buyPrice).divide(BigDecimal.valueOf(2)));
+                if (high.compareTo(halfway) >= 0 && stop.compareTo(buyPrice) < 0) {
                     raiseStop(buyPrice);
-                    event = "Stop moved to the buy price";
+                    return "Halfway to target 1, stop moved to the buy price";
                 }
-                if (targetReached && !halfBooked) {
-                    halfBooked = true;
-                    // Whole lots only. With one lot nothing is sold here and the full lot is trailed.
-                    int half = quantity / lotSize / 2 * lotSize;
-                    // If half was already sold by hand, only the trailing starts here.
-                    if (half > 0 && openQuantity == quantity) {
-                        sell(half, target, "Target", now);
-                    }
-                    event = "Target reached, trailing the rest";
-                }
-                if (halfBooked) {
-                    raiseStop(high.subtract(trail));
-                }
-                return event;
             }
-            case MANUAL -> {
+            case STEP -> {
+                // Worked out from the highest price, so it is the same after a restart.
+                int reached = (int) levels.stream().filter(t -> high.compareTo(t) >= 0).count();
+                if (reached == levels.size()) {
+                    BigDecimal last = levels.get(levels.size() - 1);
+                    sell(openQuantity, last, levels.size() == 1 ? "Target 1" : "Last target", now);
+                    return levels.size() == 1 ? "Target 1 reached" : "Last target reached";
+                }
+                if (reached >= 2 && stop.compareTo(levels.get(reached - 2)) < 0) {
+                    raiseStop(levels.get(reached - 2));
+                    return "Target " + reached + " reached, stop moved to target " + (reached - 1);
+                }
             }
         }
-        return null;
+        return event;
     }
 
     public void raiseStop(BigDecimal to) {
@@ -130,6 +155,7 @@ public class Position {
     }
 
     public void sell(int qty, BigDecimal price, String reason, Instant now) {
+        lastSellPrice = price;
         gross = gross.add(price.subtract(buyPrice).multiply(BigDecimal.valueOf(qty)));
         charges = charges.add(Charges.sell(chargeKind, price, qty, LocalDate.ofInstant(now, Charges.IST)));
         openQuantity -= qty;

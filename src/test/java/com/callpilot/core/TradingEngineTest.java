@@ -92,7 +92,7 @@ class TradingEngineTest {
     void quantityComesFromTheRiskLimit() {
         assertEquals("Accepted.", say(CALL));
         assertEquals(125, call().main().quantity);
-        assertEquals(5, call().positions.size());
+        assertEquals(4, call().positions.size()); // the main trade and one per exit rule
     }
 
     @Test
@@ -121,53 +121,80 @@ class TradingEngineTest {
     }
 
     @Test
-    void breakEvenAfterReaching155() {
+    void protectMovesItsStopToTheBuyPriceHalfwayToTarget1() {
         say(CALL);
-        price("155", "150");
-        assertMoney("0", gross(ExitRule.HALF_TRAIL));
-        assertTrue(gross(ExitRule.FULL).signum() == 0, "FULL is still open");
+        price("154", "150"); // halfway to 158 is 154
+        assertMoney("0", gross(ExitRule.PROTECT));
+        assertTrue(call().main().isOpen(), "T1 has no halfway stop");
         price("146");
-        assertMoney("-500", gross(ExitRule.FULL));
+        assertMoney("-500", gross(ExitRule.T1));
+        assertMoney("-500", gross(ExitRule.STEP));
+        assertMoney("-500", call().main().gross);
     }
 
     @Test
-    void reachesTargetThenFalls() {
+    void theMainRuleSellsEverythingAtTarget1() {
         say(CALL);
-        price("158", "154");
-        assertMoney("1000", gross(ExitRule.FULL));
-        assertMoney("748", gross(ExitRule.HALF_TRAIL)); // 62 x 8 + 63 x 4
+        price("158");
+        assertMoney("1000", call().main().gross);
+        assertFalse(call().main().isOpen());
+        assertEquals("Target 1", call().main().exitReason);
+        assertMoney("1000", gross(ExitRule.T1));
+        assertMoney("1000", gross(ExitRule.PROTECT));
+        assertMoney("1000", gross(ExitRule.STEP)); // one target: it is also the last
+        assertTrue(sent.stream().anyMatch(s -> s.startsWith("PAPER SELL TATASTEEL at ₹158.00")), sent.toString());
     }
 
     @Test
-    void bigRunIsTrailed() {
-        say(CALL);
-        price("158", "164", "170", "166");
-        assertMoney("1504", gross(ExitRule.HALF_TRAIL)); // 62 x 8 + 63 x 16
-        assertMoney("2000", gross(ExitRule.TRAIL));
+    void stepRaisesTheStopEachTargetAndSellsAtTheLast() {
+        ChannelHandler channel = new ChannelHandler(engine, (text, id) -> sent.add(text));
+        market.put("TATASTEEL", bd("150.10"));
+        channel.onPost("NEW", "BUY TATASTEEL ABOVE 150 SL 146.5 TGT 158/165/172", now);
+        assertEquals(List.of(bd("158"), bd("165"), bd("172")), call().main().targets);
+        price("158");
+        assertFalse(call().main().isOpen()); // the main rule sells all at target 1
+        assertMoney("987.50", call().main().gross); // (158 - 150.10) x 125
+        Position step = call().positions.stream().filter(p -> !p.main && p.rule == ExitRule.STEP).findFirst().orElseThrow();
+        assertMoney("150.10", step.stop); // target 1: stop to the buy price
+        price("165");
+        assertMoney("158", step.stop); // target 2: stop to target 1
+        price("172");
+        assertFalse(step.isOpen());
+        assertEquals("Last target", step.exitReason);
+        assertMoney("2737.50", step.gross); // (172 - 150.10) x 125
     }
 
     @Test
-    void manualExitLeavesTheOtherRulesRunning() {
+    void stepFallingBackAfterTarget2SellsAtTarget1() {
+        ChannelHandler channel = new ChannelHandler(engine, (text, id) -> sent.add(text));
+        market.put("TATASTEEL", bd("150.10"));
+        channel.onPost("NEW", "BUY TATASTEEL ABOVE 150 SL 146.5 TGT 158/165/172", now);
+        price("158", "165", "160", "157");
+        assertMoney("862.50", gross(ExitRule.STEP)); // sold at 157, the first price at or below the stop of 158
+        assertEquals("Raised stop", call().positions.stream().filter(p -> p.rule == ExitRule.STEP && !p.main)
+                .findFirst().orElseThrow().exitReason);
+    }
+
+    @Test
+    void manualExitLeavesTheComparisonRulesRunning() {
         say(CALL);
         price("153");
         say("EXIT TATASTEEL");
         assertMoney("375", call().main().gross);
-        assertMoney("375", gross(ExitRule.MANUAL));
         price("158");
-        assertMoney("1000", gross(ExitRule.FULL));
+        assertMoney("1000", gross(ExitRule.T1));
         assertMoney("375", call().main().gross);
     }
 
     @Test
-    void sellHalfThenTargetDoesNotSellTwice() {
+    void sellHalfThenTarget1SellsTheRest() {
         say(CALL);
         price("153");
         say("HALF TATASTEEL");
         assertEquals(63, call().main().openQuantity);
         price("158");
-        assertEquals(63, call().main().openQuantity);
-        price("154");
         assertFalse(call().main().isOpen());
+        assertMoney("690", call().main().gross); // 62 x 3 by hand + 63 x 8 at target 1
     }
 
     @Test
@@ -265,7 +292,7 @@ class TradingEngineTest {
         assertTrue(say("SL 149").contains("149.00"));
         price("149");
         assertMoney("-125", call().main().gross);
-        assertTrue(call().positions.stream().anyMatch(p -> p.rule == ExitRule.FULL && p.isOpen()));
+        assertTrue(call().positions.stream().anyMatch(p -> !p.main && p.rule == ExitRule.T1 && p.isOpen()));
     }
 
     @Test
@@ -291,10 +318,11 @@ class TradingEngineTest {
     void openTradeSurvivesRestart() {
         say(CALL);
         price("155");
+        say("SL 149");
         restart();
-        price("150");
+        price("149");
         assertFalse(call().main().isOpen());
-        assertMoney("0", call().main().gross);
+        assertMoney("-125", call().main().gross); // the raised stop was kept
     }
 
     @Test
