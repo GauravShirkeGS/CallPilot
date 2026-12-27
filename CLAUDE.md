@@ -27,6 +27,9 @@
 - Use BigDecimal for money. Add new Flyway migrations, never edit old ones.
 - Test every trading change and run `mvn test`.
 - One step at a time; ask before installing anything.
+- Before every commit, check every changed line (not only file names) for tokens and passwords. On 24 Dec 2026 a
+  bot token typed into `src/main/resources/application.yml` was pushed to the public repo and had to be revoked.
+  Secrets go only in `config/application.yml` (git-ignored) or environment variables.
 
 ## Where things are on this laptop
 - Project (the one STS runs): `C:\Users\ASUS\Downloads\CallPilot\callpilot`, own git repo, remote
