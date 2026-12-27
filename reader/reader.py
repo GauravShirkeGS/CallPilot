@@ -3,6 +3,7 @@
 python reader.py list      show your channels and their IDs
 python reader.py           record the channel until you press Ctrl+C
 python reader.py export    write the latest posts to posts.txt
+python reader.py history 3000   load up to 3000 older posts once (saved as HISTORY, never traded)
 """
 import asyncio
 import os
@@ -15,6 +16,7 @@ from telethon import TelegramClient, events
 
 HERE = Path(__file__).resolve().parent
 HISTORY = 300  # posts loaded at every start, which also fills gaps from when the reader was off
+MAX_HISTORY = 20000  # most posts "history" may load in one run
 
 # One row per event, so edited and deleted calls stay visible.
 TABLE = """
@@ -101,15 +103,33 @@ async def list_channels(client):
     print("\nPut the ID, with its minus sign, into TELEGRAM_CHANNEL_ID in .env")
 
 
-async def record(client, settings):
+async def find_channel(client, settings):
     wanted = need(settings, "TELEGRAM_CHANNEL_ID")
-    channel = None
     async for d in client.iter_dialogs():
         if str(d.id) == wanted:
-            channel = d
-            break
-    if channel is None:
-        sys.exit(f"You are not in a channel with ID {wanted}. Run: python reader.py list")
+            return d
+    sys.exit(f"You are not in a channel with ID {wanted}. Run: python reader.py list")
+
+
+async def load_history(client, db, channel, limit):
+    """Saves up to limit of the newest posts as HISTORY. Posts already saved are skipped. Returns how many were new.
+    CallPilot never trades HISTORY posts: it only acts on NEW ones."""
+    added = 0
+    async for message in client.iter_messages(channel.entity, limit=limit):
+        if message.action is None:  # skip notices such as "channel photo changed"
+            added += save(db, channel.id, message, "HISTORY")
+    return added
+
+
+async def history(client, settings, limit):
+    channel = await find_channel(client, settings)
+    added = await load_history(client, connect(settings), channel, limit)
+    print(f"Loaded {added} older posts from {channel.name} (checked the newest {limit}). "
+          "They are saved as HISTORY and never traded.", flush=True)
+
+
+async def record(client, settings):
+    channel = await find_channel(client, settings)
     db = connect(settings)
 
     @client.on(events.NewMessage(chats=channel.entity))
@@ -133,10 +153,7 @@ async def record(client, settings):
                        (channel.id, message_id))
             show("DELETE", f"post {message_id}")
 
-    added = 0
-    async for message in client.iter_messages(channel.entity, limit=HISTORY):
-        if message.action is None:  # skip notices such as "channel photo changed"
-            added += save(db, channel.id, message, "HISTORY")
+    added = await load_history(client, db, channel, HISTORY)
     print(f"Loaded {added} older posts. Recording {channel.name}. Press Ctrl+C to stop.", flush=True)
     await client.run_until_disconnected()
 
@@ -158,11 +175,25 @@ def export(settings, path=HERE / "posts.txt"):
     print(f"Wrote {len(rows)} posts to {path}")
 
 
-async def main(command):
+def history_limit(args):
+    """The number after "history", 3000 when left out."""
+    if not args:
+        return 3000
+    if len(args) > 1 or not args[0].isdigit() or not 1 <= int(args[0]) <= MAX_HISTORY:
+        sys.exit(f"Use: python reader.py history 3000 (a number from 1 to {MAX_HISTORY})")
+    return int(args[0])
+
+
+async def main(command, limit=None):
     settings = load_settings()
     client = await open_client(settings)
     try:
-        await (list_channels(client) if command == "list" else record(client, settings))
+        if command == "list":
+            await list_channels(client)
+        elif command == "history":
+            await history(client, settings, limit)
+        else:
+            await record(client, settings)
     finally:
         await client.disconnect()
 
@@ -170,9 +201,10 @@ async def main(command):
 if __name__ == "__main__":
     utf8_console()
     command = sys.argv[1] if len(sys.argv) > 1 else "record"
-    if command not in ("list", "record", "export"):
+    if command not in ("list", "record", "export", "history"):
         sys.exit(__doc__)
+    limit = history_limit(sys.argv[2:]) if command == "history" else None
     try:
-        export(load_settings()) if command == "export" else asyncio.run(main(command))
+        export(load_settings()) if command == "export" else asyncio.run(main(command, limit))
     except KeyboardInterrupt:
         print("Stopped.")

@@ -106,6 +106,9 @@ One line works too, in any letter case, with BUY first or last, `ABOVE 420`, and
 `reader/reader.py` records the posts of one channel (see its first lines for the commands). While it and CallPilot
 are both running, new posts are traded on paper, for example `BUY TATASTEEL ABOVE 150 SL 146 TGT 158 / 165`.
 
+To load older posts once, for the dry run and the dashboard: `python reader.py history 3000` (in `reader\` with the
+venv active). They are saved as HISTORY and never traded. Running it again only adds posts not saved yet.
+
 - The first target is used. ABOVE means it never buys below that price.
 - A post is only traded if every word and number is understood. Otherwise the bot tells you why it was skipped.
 - `EXIT TATASTEEL` sells everything. "book half" or "book partial" with the stock name sells half, once.
