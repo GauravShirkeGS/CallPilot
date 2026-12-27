@@ -38,7 +38,7 @@ def load_settings(path=HERE / ".env"):
     if not path.exists():
         sys.exit("The .env file is missing. Copy .env.example to .env and fill it in.")
     settings = {}
-    for line in path.read_text().splitlines():
+    for line in path.read_text(encoding="utf-8").splitlines():
         if "=" in line and not line.lstrip().startswith("#"):
             key, value = line.split("=", 1)
             settings[key.strip()] = value.strip().strip("'\"")
@@ -69,6 +69,14 @@ def save(db, channel_id, message, kind):
            VALUES (%s, %s, %s, %s, %s, %s, %s) ON CONFLICT DO NOTHING""",
         (channel_id, message.id, kind, message.date, message.reply_to_msg_id, message.media is not None,
          message.raw_text or "")).rowcount == 1
+
+
+def utf8_console():
+    """Windows prints in cp1252, which has no emojis: print in UTF-8 and replace anything unprintable, also when the
+    output goes to a log file, so an emoji can never stop the reader."""
+    for stream in (sys.stdout, sys.stderr):
+        if stream is not None and hasattr(stream, "reconfigure"):
+            stream.reconfigure(encoding="utf-8", errors="replace")
 
 
 def show(kind, text):
@@ -146,7 +154,7 @@ def export(settings, path=HERE / "posts.txt"):
         (int(need(settings, "TELEGRAM_CHANNEL_ID")),)).fetchall()
     blocks = [f"--- {kind} {posted.astimezone():%d %b %H:%M:%S}{' [image/file]' if media else ''}\n{clean(body)}"
               if posted else f"--- {kind}" for kind, posted, media, body in reversed(rows)]
-    path.write_text("\n\n".join(blocks) + "\n")
+    path.write_text("\n\n".join(blocks) + "\n", encoding="utf-8")
     print(f"Wrote {len(rows)} posts to {path}")
 
 
@@ -160,6 +168,7 @@ async def main(command):
 
 
 if __name__ == "__main__":
+    utf8_console()
     command = sys.argv[1] if len(sys.argv) > 1 else "record"
     if command not in ("list", "record", "export"):
         sys.exit(__doc__)
