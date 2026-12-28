@@ -36,7 +36,7 @@ public final class DashboardPage {
 
     /** health: one line per health check, then information lines such as the last post time. */
     public static String render(Snapshot s, List<JdbcStore.PostRow> posts, List<JdbcStore.LoggedMessage> messages,
-                                Instant now, List<String> health, com.callpilot.core.TwoLots.Report twoLots,
+                                Instant now, List<String> health, com.callpilot.core.LotComparison.Report lots,
                                 Map<java.util.UUID, com.callpilot.core.DailySummary.ClaimRange> claims) {
         StringBuilder b = new StringBuilder(16384).append(HEAD);
         Account a = s.account();
@@ -77,11 +77,7 @@ public final class DashboardPage {
         for (Map.Entry<Tag, RuleReport.Stats> e : s.accountByTag().entrySet()) {
             statsRow(b, e.getKey().name(), e.getValue());
         }
-        b.append("</table></div>");
-        if (twoLots != null) {
-            twoLots(b, twoLots);
-        }
-        b.append("</section>");
+        b.append("</table></div></section>");
 
         // ---- All channel calls
         List<TradeCall> watched = s.calls().stream().filter(c -> c.watchOnly).toList();
@@ -92,6 +88,9 @@ public final class DashboardPage {
         b.append("<h3>Exit rules on all calls</h3>");
         ruleTable(b, s.channelRules());
         b.append("</section>");
+        if (lots != null) {
+            lots(b, lots);
+        }
 
         // ---- Every post
         b.append("<section><h2>Channel posts</h2><p>What was understood, the decision and the reason, for every post. "
@@ -132,41 +131,65 @@ public final class DashboardPage {
     private static final String STATS_HEAD = "<th class=n>Trades<th class=n>Net result<th class=n>Win rate"
             + "<th class=n>Average win<th class=n>Average loss<th class=n>Biggest fall</tr>";
 
-    /** The account's finished trades again with 2 lots. Display only. */
-    private static void twoLots(StringBuilder b, com.callpilot.core.TwoLots.Report r) {
-        b.append("<h3>2 lots instead of 1 (display only)</h3><p>The account's finished trades with 2 lots, after the "
-                + "charges for 2 lots. The account still trades 1 lot; nothing here changes a decision.</p>");
-        if (r.calls().isEmpty()) {
-            b.append("<p class=empty>No finished account trades yet.</p>");
+    /** Lot sizes compared: the account's trades, then all channel calls. Display only. */
+    private static void lots(StringBuilder b, com.callpilot.core.LotComparison.Report r) {
+        b.append("<section><h2>Lot sizes compared (display only)</h2><p>Each column starts at ₹15,000 and keeps its own "
+                + "balance, updated after every trade. All columns sell at the T1 prices; only the number of lots changes, "
+                + "and the charges are worked out for that size. Purse = the lower of ₹15,000 and the balance, minus "
+                + "money in the column's open trades. UNRELIABLE trades are left out. The account still trades 1 lot.</p>");
+        b.append("<h3>My account's trades</h3>");
+        if (r.matches()) {
+            b.append("<p>Check: column (a) matches the account's real result on option trades (")
+                    .append(money(r.realAccountResult())).append(").</p>");
+        } else {
+            b.append("<p class=stop>WARNING: column (a) (").append(money(r.account().stats(com.callpilot.core.LotComparison.Column.ONE).total()))
+                    .append(") does not match the account's real result on option trades (").append(money(r.realAccountResult()))
+                    .append("). Treat this table with care.</p>");
+        }
+        lotTable(b, r.account());
+        b.append("<h3>All channel calls <small>not possible with the account's 1-trade and 3-a-day limits</small></h3>");
+        lotTable(b, r.all());
+        b.append("<p>The daily loss limit is not applied in these columns.</p></section>");
+    }
+
+    private static void lotTable(StringBuilder b, com.callpilot.core.LotComparison.Table t) {
+        if (t.unreliableLeftOut() > 0) {
+            b.append("<p>").append(t.unreliableLeftOut()).append(t.unreliableLeftOut() == 1 ? " UNRELIABLE trade" : " UNRELIABLE trades")
+                    .append(" left out.</p>");
+        }
+        if (t.rows().isEmpty()) {
+            b.append("<p class=empty>No finished option trades yet.</p>");
             return;
         }
-        b.append("<div class=scroll><table><tr><th>Exit rule<th>All calls: trades<th>Net<th>Biggest fall"
-                + "<th>Within the risk limit: trades<th>Net<th>Biggest fall</tr>");
-        for (int i = 0; i < r.allCalls().size(); i++) {
-            RuleReport.Stats all = r.allCalls().get(i);
-            RuleReport.Stats within = r.withinRisk().get(i);
-            b.append("<tr><td>").append(all.rule().name())
-                    .append("<td class=n>").append(all.trades()).append("<td class=n>").append(money(all.net()))
-                    .append("<td class=n>").append(fall(all.biggestFall()))
-                    .append("<td class=n>").append(within.trades()).append("<td class=n>").append(money(within.net()))
-                    .append("<td class=n>").append(fall(within.biggestFall())).append("</tr>");
+        if (t.tooFew()) {
+            b.append("<p class=stop>Too few trades to decide (").append(t.rows().size()).append(" of at least ")
+                    .append(com.callpilot.core.LotComparison.TOO_FEW).append(").</p>");
         }
-        b.append("</table></div><div class=scroll><table><tr><th>Call<th>2 lots cost<th>2 lots risk<th>With 2 lots ("
-                + "main rule)<th>Note</tr>");
-        for (com.callpilot.core.TwoLots.CallRow row : r.calls()) {
-            List<String> notes = new java.util.ArrayList<>();
-            if (!row.withinRisk()) {
-                notes.add("over the risk limit");
-            }
-            if (!row.affordable()) {
-                notes.add("the account could not afford it");
-            }
-            java.math.BigDecimal main = row.netByRule().get(row.call().rule);
-            b.append(notes.isEmpty() ? "<tr><td>" : "<tr class=stop><td>").append(esc(row.call().name()))
+        b.append("<div class=scroll><table><tr><th>Column<th class=n>Trades<th class=n>Skipped<th class=n>Total"
+                + "<th class=n>Biggest single loss<th class=n>Biggest fall<th class=n>Lowest balance<th class=n>Balance</tr>");
+        for (com.callpilot.core.LotComparison.Stats s : t.stats()) {
+            b.append("<tr><td>").append(esc(s.column().label)).append("<td class=n>").append(s.trades())
+                    .append("<td class=n>").append(s.skipped()).append("<td class=n>").append(money(s.total()))
+                    .append("<td class=n>").append(s.biggestLoss().signum() == 0 ? rupees(s.biggestLoss()) : money(s.biggestLoss()))
+                    .append("<td class=n>").append(fall(s.biggestFall()))
+                    .append("<td class=n>").append(rupees(s.lowestBalance()))
+                    .append("<td class=n>").append(rupees(s.balance())).append("</tr>");
+        }
+        b.append("</table></div><div class=scroll><table><tr><th>Call<th class=n>Bought<th class=n>Sold");
+        for (com.callpilot.core.LotComparison.Column c : com.callpilot.core.LotComparison.Column.values()) {
+            b.append("<th>").append(esc(c.label));
+        }
+        b.append("</tr>");
+        for (com.callpilot.core.LotComparison.Row row : t.rows()) {
+            b.append("<tr><td>").append(esc(row.call().name())).append(row.call().watchOnly ? " <small>watch only</small>" : "")
                     .append(" <small>").append(row.call().tradeDate).append("</small>")
-                    .append("<td class=n>").append(rupees(row.cost())).append("<td class=n>").append(rupees(row.risk()))
-                    .append("<td class=n>").append(main == null ? "–" : money(main))
-                    .append("<td>").append(notes.isEmpty() ? "passes" : String.join(", ", notes)).append("</tr>");
+                    .append("<td class=n>").append(rupees(row.buy())).append("<td class=n>").append(rupees(row.sold()));
+            for (com.callpilot.core.LotComparison.Column c : com.callpilot.core.LotComparison.Column.values()) {
+                com.callpilot.core.LotComparison.Cell cell = row.cells().get(c);
+                b.append("<td>").append(cell.lots() == 0 ? "<small>skipped: " + esc(cell.skipped()) + "</small>"
+                        : cell.lots() + (cell.lots() == 1 ? " lot: " : " lots: ") + money(cell.net()));
+            }
+            b.append("</tr>");
         }
         b.append("</table></div>");
     }

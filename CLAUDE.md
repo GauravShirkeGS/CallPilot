@@ -31,7 +31,8 @@
 - Health (V10): `HealthMonitor` in core, `HealthRunner` in app (every 10 s, app alive_at, ready_day). Reader health
   only from `reader_heartbeat` (reader.py, every 30 s while Telegram answers). `scripts/start-callpilot.ps1` supervises
   both; test with `scripts/test-start-callpilot.ps1`; reader tests `reader/test_reader.py`.
-- 2-lot comparison: `TwoLots` (core), dashboard only, from `finishedAccountCalls()`; never changes a decision.
+- Lot comparison: `LotComparison` (core), dashboard only, from `finishedOptionCalls()`; column (a) of the account
+  table must equal the real option result (checked, tested). Never changes a decision.
 - Call details (V12 columns on trade_call): set in `accept`/`tryFill`/`applyPrice`; index levels from `IndexWatcher` into
   `IndexHistory`, information only (never a price). NULL = unknown.
 - Daily summary: `DailySummary` (core) + `SummaryRunner`, 15:35 once per trading day, late at next start (V11).

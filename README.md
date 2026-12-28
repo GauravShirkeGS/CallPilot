@@ -260,12 +260,17 @@ user environment variables (the script never reads them). Logs go to `logs\`. Te
 `scripts\test-start-callpilot.ps1` (stand-in programs only). Reader tests: `cd reader` then
 `python -m unittest test_reader`.
 
-## 2 lots instead of 1 (dashboard, display only)
+## Lot sizes compared (dashboard, display only)
 
-Under "My account", the account's finished trades are shown again with 2 lots: for each exit rule the total and the
-biggest fall, once for all calls and once for only the calls where 2 lots pass the per-trade risk limit. Charges are
-worked out again for 2 lots (brokerage is per order, so they are not doubled). Each call shows the 2-lot cost and risk,
-and is marked when it is over the risk limit or more than the capital could pay. The account still trades 1 lot.
+Four columns, each starting at ₹15,000 with its own balance updated after every trade: (a) 1 lot, (b) 2 lots, (c) as
+many lots as fit both the purse and the ₹2,100 risk limit, (d) as many lots as the purse can buy. All sell at T1's
+prices; charges are worked out for each size. Purse = the lower of ₹15,000 and the balance, minus money in the
+column's open trades. Lots are decided at the buy. Each column shows total, biggest single loss, biggest fall, lowest
+balance, trades and skipped calls (with the reason). Two tables: "My account's trades" (the main one) and "All channel
+calls" (account and watch-only option calls, not possible with the 1-trade and 3-a-day limits). UNRELIABLE trades are
+left out and counted. Column (a) of the account table is checked against the account's real result on option trades;
+a warning shows if they differ. The daily loss limit is not applied. Under 20 trades: "Too few trades to decide".
+The account still trades 1 lot.
 
 ## Call details
 

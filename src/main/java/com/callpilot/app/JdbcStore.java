@@ -109,10 +109,10 @@ public class JdbcStore implements Store, PostLog {
         jdbc.update("UPDATE app_state SET stopped = ? WHERE id = 1", stopped);
     }
 
-    /** The account's finished calls of every day (not watch-only, not UNRELIABLE), with their positions. */
-    public List<TradeCall> finishedAccountCalls() {
+    /** Finished option calls of every day, account and watch-only, UNRELIABLE ones too, with their positions. */
+    public List<TradeCall> finishedOptionCalls() {
         List<TradeCall> calls = jdbc.query("""
-                SELECT * FROM trade_call WHERE status = 'CLOSED' AND NOT watch_only AND NOT unreliable
+                SELECT * FROM trade_call WHERE status = 'CLOSED' AND instrument = 'OPT'
                 AND EXISTS (SELECT 1 FROM position p WHERE p.call_id = trade_call.id) ORDER BY created_at""",
                 (rs, i) -> call(rs));
         for (TradeCall c : calls) {
