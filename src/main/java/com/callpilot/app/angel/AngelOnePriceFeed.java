@@ -78,6 +78,7 @@ public final class AngelOnePriceFeed implements PriceFeed {
     private final Map<String, Instant> lastAsked = new ConcurrentHashMap<>();
     private volatile Runnable onUpdate = () -> { };
     private volatile boolean connected;
+    private volatile Instant lastPriceAt;
     private ScheduledExecutorService scheduler;
 
     // Connection state, guarded by this.
@@ -232,6 +233,16 @@ public final class AngelOnePriceFeed implements PriceFeed {
     /** True while the stream is connected. */
     public boolean isConnected() {
         return connected;
+    }
+
+    @Override
+    public boolean connected() {
+        return connected;
+    }
+
+    @Override
+    public Optional<Instant> lastPriceAt() {
+        return Optional.ofNullable(lastPriceAt);
     }
 
     private Quote fresh(String symbol) {
@@ -407,6 +418,7 @@ public final class AngelOnePriceFeed implements PriceFeed {
         if (symbol == null) {
             return;
         }
+        lastPriceAt = clock.instant();
         Instant traded = p.exchangeTimeMillis() > 0 ? Instant.ofEpochMilli(p.exchangeTimeMillis()) : null;
         Instant now = clock.instant();
         quotes.compute(symbol, (k, old) -> {

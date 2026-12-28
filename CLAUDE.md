@@ -28,6 +28,9 @@
 - Entry tolerance: stocks 0.3%, options 1%, "160 ++" up to 2% above. All limits in `application.yml`.
 - Dashboard: "My account" apart from "All channel calls" (per rule: net, win rate, average win/loss, biggest fall,
   `RuleReport`), then every channel post with understood / decision / reason (`channel_post_result`).
+- Health (V10): `HealthMonitor` in core, `HealthRunner` in app (every 10 s, app alive_at, ready_day). Reader health
+  only from `reader_heartbeat` (reader.py, every 30 s while Telegram answers). `scripts/start-callpilot.ps1` supervises
+  both; test with `scripts/test-start-callpilot.ps1`; reader tests `reader/test_reader.py`.
 - Price tape (V9 `price_tick`): `PriceTape` in core, `JdbcPriceTape` writes batches on a background thread. Bought
   calls are taped until square-off, repeats skipped. `record()` must never block.
 - Dry run: `CallPilotDryRun` (read-only connection, fresh engine per call, no prices, no Telegram).

@@ -85,6 +85,11 @@ public class AngelContractBook implements ContractBook {
         return current;
     }
 
+    /** True when a contract list may be used for the given day. */
+    public boolean isReadyFor(LocalDate today) {
+        return list != null && today.equals(usableFor);
+    }
+
     /** True when the list in use is the previous trading day's copy. */
     public boolean isStale() {
         return stale;

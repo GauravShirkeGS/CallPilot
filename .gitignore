@@ -20,3 +20,4 @@ data/
 .project
 .classpath
 .settings/
+logs/

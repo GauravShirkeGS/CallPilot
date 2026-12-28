@@ -102,6 +102,41 @@ public class JdbcStore implements Store, PostLog {
         jdbc.update("UPDATE app_state SET stopped = ? WHERE id = 1", stopped);
     }
 
+    /** When reader.py last confirmed it is connected to Telegram, if ever. */
+    public Optional<Instant> readerHeartbeat() {
+        return jdbc.query("SELECT beat_at FROM reader_heartbeat WHERE id = 1",
+                rs -> rs.next() ? Optional.of(rs.getTimestamp(1).toInstant()) : Optional.<Instant>empty());
+    }
+
+    /** When the last new channel post was recorded, if ever. Shown on its own, never used as the reader's health. */
+    public Optional<Instant> lastPostAt() {
+        Timestamp t = jdbc.queryForObject("SELECT max(recorded_at) FROM channel_post_event WHERE kind = 'NEW'", Timestamp.class);
+        return Optional.ofNullable(t).map(Timestamp::toInstant);
+    }
+
+    public Instant aliveAt() {
+        Timestamp t = jdbc.queryForObject("SELECT alive_at FROM app_state WHERE id = 1", Timestamp.class);
+        return t == null ? null : t.toInstant();
+    }
+
+    public void setAliveAt(Instant at) {
+        jdbc.update("UPDATE app_state SET alive_at = ? WHERE id = 1", Timestamp.from(at));
+    }
+
+    public LocalDate readyDay() {
+        Date d = jdbc.queryForObject("SELECT ready_day FROM app_state WHERE id = 1", Date.class);
+        return d == null ? null : d.toLocalDate();
+    }
+
+    public void setReadyDay(LocalDate day) {
+        jdbc.update("UPDATE app_state SET ready_day = ? WHERE id = 1", Date.valueOf(day));
+    }
+
+    /** Throws when the database cannot be reached. */
+    public void ping() {
+        jdbc.queryForObject("SELECT 1", Integer.class);
+    }
+
     @Override
     public boolean isPaused() {
         return Boolean.TRUE.equals(jdbc.queryForObject("SELECT paused FROM app_state WHERE id = 1", Boolean.class));

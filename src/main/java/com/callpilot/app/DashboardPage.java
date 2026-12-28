@@ -31,10 +31,23 @@ public final class DashboardPage {
 
     public static String render(Snapshot s, List<JdbcStore.PostRow> posts, List<JdbcStore.LoggedMessage> messages,
                                 Instant now) {
+        return render(s, posts, messages, now, List.of());
+    }
+
+    /** health: one line per health check, then information lines such as the last post time. */
+    public static String render(Snapshot s, List<JdbcStore.PostRow> posts, List<JdbcStore.LoggedMessage> messages,
+                                Instant now, List<String> health) {
         StringBuilder b = new StringBuilder(16384).append(HEAD);
         Account a = s.account();
         b.append("<header><h1>CallPilot</h1><p>Paper trading").append(s.simulatedPrices() ? " with simulated prices" : " with live Angel One prices")
                 .append(" · updated ").append(TIME.format(now)).append("</p></header><main>");
+        if (!health.isEmpty()) {
+            b.append("<section><h2>Health</h2><ul>");
+            for (String line : health) {
+                b.append(line.contains("PROBLEM") ? "<li class=stop>" : "<li>").append(esc(line)).append("</li>");
+            }
+            b.append("</ul></section>");
+        }
         if (s.stopped()) {
             b.append("<p class=stop>New trades are blocked by STOP ALL. Send RESUME on Telegram to allow them.</p>");
         }

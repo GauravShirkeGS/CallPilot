@@ -95,6 +95,31 @@ public class TradingEngine {
                 .forEach(c -> prices.watch(c.instrument(), c.lastPrice != null ? c.lastPrice : c.entry));
     }
 
+    /** Extra lines for STATUS, such as the health checks. */
+    private java.util.function.Supplier<List<String>> extraStatus = List::of;
+
+    public synchronized void setExtraStatus(java.util.function.Supplier<List<String>> lines) {
+        this.extraStatus = lines == null ? List::of : lines;
+    }
+
+    /**
+     * Marks every call whose main position is open as UNRELIABLE, because prices or the app were down while it was
+     * open. Nothing about its trading changes; like other UNRELIABLE trades its result is left out of the results.
+     */
+    public synchronized void markOpenUnreliable(String why) {
+        for (TradeCall call : calls) {
+            Position m = call.main();
+            if (call.unreliable || m == null || !m.isOpen()) {
+                continue;
+            }
+            call.unreliable = true;
+            unsaved.remove(call);
+            store.save(call);
+            tell(call, "NOTE: " + call.name() + " is marked UNRELIABLE: " + why + " while it was open. It is still"
+                    + " managed as usual, but its result is left out of the results.", null);
+        }
+    }
+
     public synchronized void setTape(PriceTape tape) {
         this.tape = tape == null ? PriceTape.NONE : tape;
     }
@@ -551,6 +576,9 @@ public class TradingEngine {
         }
         if (watching > 0) {
             b.append("\nWatching (not traded): ").append(watching);
+        }
+        for (String line : extraStatus.get()) {
+            b.append('\n').append(line);
         }
         return b.toString();
     }

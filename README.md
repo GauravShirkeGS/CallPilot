@@ -237,6 +237,29 @@ CallPilot again.
   "last trade unknown" and quiet contracts are simply not bought (the safe side).
 - Whether the quote accepts BSE F&O (BFO) tokens.
 
+## Health checks and the start script
+
+Every 10 seconds CallPilot checks: live prices connected (live mode; the connection, not the last price time, so a
+quiet option is not a failure), Angel One login not blocked, the reader, today's contract list, the price tape and the
+database. The reader counts as connected only from its heartbeat: `reader.py` writes one every 30 seconds while Telegram
+really answers (table `reader_heartbeat`); after 90 seconds without one it is down. The last post time is shown on its
+own and never used for this.
+
+- A problem that lasts 2 minutes in market hours (09:15-15:30 on trading days) is sent on Telegram once, and again
+  when it is fixed.
+- At 9:10 on each trading day: "CallPilot is ready", or exactly what is not ready. Once a day, also after a restart.
+- If live prices are down for 2 minutes, or the app was off for more than 2 minutes, every trade that was open then is
+  marked UNRELIABLE. It is still managed as usual; its result is left out of the results.
+- The dashboard's Health section and `STATUS` show every check, the last channel post and the last live price.
+
+`scripts\start-callpilot.ps1` starts CallPilot and the reader and restarts either one after a crash: waits of 10 s,
+30 s, 60 s, 120 s, 300 s, at most 5 restarts an hour each. If Angel One login is blocked
+(`data\angel-login-blocked.txt`), a crashed CallPilot is not restarted. Build the jar first with
+`mvn package -DskipTests`; for live prices set the Angel One variables and `CALLPILOT_FEED=angelone` yourself as Windows
+user environment variables (the script never reads them). Logs go to `logs\`. Test it with
+`scripts\test-start-callpilot.ps1` (stand-in programs only). Reader tests: `cd reader` then
+`python -m unittest test_reader`.
+
 ## Price tape
 
 Every bought call - the account's and the watch-only ones - has its live prices saved in `price_tick` (call, symbol,

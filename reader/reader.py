@@ -12,11 +12,12 @@ import sys
 from pathlib import Path
 
 import psycopg
-from telethon import TelegramClient, events
+from telethon import TelegramClient, events, functions
 
 HERE = Path(__file__).resolve().parent
 HISTORY = 300  # posts loaded at every start, which also fills gaps from when the reader was off
 MAX_HISTORY = 20000  # most posts "history" may load in one run
+HEARTBEAT_EVERY = 30  # seconds; CallPilot treats the reader as down after 90 seconds without one
 
 # One row per event, so edited and deleted calls stay visible.
 TABLE = """
@@ -33,7 +34,15 @@ CREATE TABLE IF NOT EXISTS channel_post_event (
 );
 CREATE UNIQUE INDEX IF NOT EXISTS uq_channel_post_first
     ON channel_post_event (channel_id, message_id) WHERE kind IN ('NEW', 'HISTORY');
+CREATE TABLE IF NOT EXISTS reader_heartbeat (
+    id         smallint PRIMARY KEY CHECK (id = 1),
+    beat_at    timestamptz NOT NULL,
+    channel_id bigint
+);
 """
+
+HEARTBEAT_SQL = """INSERT INTO reader_heartbeat (id, beat_at, channel_id) VALUES (1, clock_timestamp(), %s)
+                   ON CONFLICT (id) DO UPDATE SET beat_at = EXCLUDED.beat_at, channel_id = EXCLUDED.channel_id"""
 
 
 def load_settings(path=HERE / ".env"):
@@ -128,6 +137,28 @@ async def history(client, settings, limit):
           "They are saved as HISTORY and never traded.", flush=True)
 
 
+async def heartbeat_once(client, db, channel_id):
+    """Writes the heartbeat only when Telegram really answers right now. Returns True when written."""
+    if not client.is_connected():
+        return False
+    try:
+        await asyncio.wait_for(client(functions.updates.GetStateRequest()), timeout=10)
+    except Exception:
+        return False
+    db.execute(HEARTBEAT_SQL, (channel_id,))
+    return True
+
+
+async def heartbeat(client, db, channel_id):
+    """Every HEARTBEAT_EVERY seconds, while connected. A database error is shown and tried again next time."""
+    while True:
+        try:
+            await heartbeat_once(client, db, channel_id)
+        except Exception as e:
+            print(f"Heartbeat not saved ({type(e).__name__}). Trying again in {HEARTBEAT_EVERY} seconds.", flush=True)
+        await asyncio.sleep(HEARTBEAT_EVERY)
+
+
 async def record(client, settings):
     channel = await find_channel(client, settings)
     db = connect(settings)
@@ -155,7 +186,11 @@ async def record(client, settings):
 
     added = await load_history(client, db, channel, HISTORY)
     print(f"Loaded {added} older posts. Recording {channel.name}. Press Ctrl+C to stop.", flush=True)
-    await client.run_until_disconnected()
+    beat = asyncio.get_running_loop().create_task(heartbeat(client, db, channel.id))
+    try:
+        await client.run_until_disconnected()
+    finally:
+        beat.cancel()
 
 
 def clean(text):

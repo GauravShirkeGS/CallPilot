@@ -90,7 +90,7 @@ public class JdbcPriceTape implements PriceTape, AutoCloseable {
         }
     }
 
-    int queued() {
+    public int queued() {
         return queued.get();
     }
 

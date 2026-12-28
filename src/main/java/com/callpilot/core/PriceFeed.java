@@ -30,6 +30,16 @@ public interface PriceFeed {
 
     boolean simulated();
 
+    /** True while the feed's connection is up. A quiet contract with no new price is not a lost connection. */
+    default boolean connected() {
+        return true;
+    }
+
+    /** When the last live price arrived from the feed, if it tracks that. For information only. */
+    default Optional<java.time.Instant> lastPriceAt() {
+        return Optional.empty();
+    }
+
     /** Only simulated feeds support this. */
     default void setPrice(String symbol, BigDecimal price) {
         throw new CallPilotException("PRICE only works with simulated prices.");
