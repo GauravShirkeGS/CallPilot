@@ -260,6 +260,14 @@ user environment variables (the script never reads them). Logs go to `logs\`. Te
 `scripts\test-start-callpilot.ps1` (stand-in programs only). Reader tests: `cd reader` then
 `python -m unittest test_reader`.
 
+## Daily summary (15:35)
+
+Once per trading day at 15:35, also when there were no trades, Telegram gets the day's summary: each account trade
+(buy, sale, reason, result after charges, the channel's claimed range), the day's net result and the account total,
+our points against the channel's claimed points, every exit rule's result on the day's finished calls, and the
+watch-only and refused posts with their reasons. If the app was off at 15:35, it is sent at the next start, marked
+LATE (V11 `app_state.summary_day`).
+
 ## Price tape
 
 Every bought call - the account's and the watch-only ones - has its live prices saved in `price_tick` (call, symbol,

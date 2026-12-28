@@ -102,6 +102,55 @@ public class JdbcStore implements Store, PostLog {
         jdbc.update("UPDATE app_state SET stopped = ? WHERE id = 1", stopped);
     }
 
+    /** Every call of one day, account and watch-only, with its positions. */
+    public List<TradeCall> callsOf(LocalDate day) {
+        List<TradeCall> calls = jdbc.query("SELECT * FROM trade_call WHERE trade_date = ? ORDER BY created_at",
+                (rs, i) -> call(rs), Date.valueOf(day));
+        for (TradeCall c : calls) {
+            c.positions.addAll(jdbc.query("SELECT * FROM position WHERE call_id = ? ORDER BY is_main DESC, exit_rule",
+                    (rs, i) -> position(rs), c.id));
+            c.positions.forEach(p -> {
+                p.chargeKind = c.chargeKind();
+                p.targets = c.targets == null || c.targets.isEmpty() ? List.of(p.target) : List.copyOf(c.targets);
+            });
+        }
+        return calls;
+    }
+
+    /** For each call of the day: the lowest "from" and highest "to" the channel claimed in updates to its post. */
+    public java.util.Map<UUID, com.callpilot.core.DailySummary.ClaimRange> claimsOf(LocalDate day) {
+        java.util.Map<UUID, com.callpilot.core.DailySummary.ClaimRange> claims = new java.util.HashMap<>();
+        jdbc.query("""
+                SELECT c.call_id, min(l.claim_from) AS claim_from, max(l.claim_to) AS claim_to
+                FROM channel_post_result c
+                JOIN trade_call t ON t.id = c.call_id
+                JOIN channel_post_result l ON l.linked_event_id = c.event_id
+                WHERE t.trade_date = ? AND l.claim_from IS NOT NULL AND l.claim_to IS NOT NULL
+                GROUP BY c.call_id""", rs -> {
+            claims.put(rs.getObject("call_id", UUID.class), new com.callpilot.core.DailySummary.ClaimRange(
+                    rs.getBigDecimal("claim_from"), rs.getBigDecimal("claim_to")));
+        }, Date.valueOf(day));
+        return claims;
+    }
+
+    /** The day's refused and watch-only posts (India time), oldest first. */
+    public List<com.callpilot.core.DailySummary.Skipped> skippedOf(LocalDate day) {
+        return jdbc.query("""
+                SELECT decision, reason FROM channel_post_result
+                WHERE decision IN ('REFUSED', 'WATCH ONLY') AND (posted_at AT TIME ZONE 'Asia/Kolkata')::date = ?
+                ORDER BY event_id""",
+                (rs, i) -> new com.callpilot.core.DailySummary.Skipped(rs.getString(1), rs.getString(2)), Date.valueOf(day));
+    }
+
+    public LocalDate summaryDay() {
+        Date d = jdbc.queryForObject("SELECT summary_day FROM app_state WHERE id = 1", Date.class);
+        return d == null ? null : d.toLocalDate();
+    }
+
+    public void setSummaryDay(LocalDate day) {
+        jdbc.update("UPDATE app_state SET summary_day = ? WHERE id = 1", Date.valueOf(day));
+    }
+
     /** When reader.py last confirmed it is connected to Telegram, if ever. */
     public Optional<Instant> readerHeartbeat() {
         return jdbc.query("SELECT beat_at FROM reader_heartbeat WHERE id = 1",
