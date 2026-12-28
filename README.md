@@ -57,7 +57,7 @@ mvn spring-boot:run
 The dashboard is at http://localhost:8080 and only opens on the same computer. It shows:
 
 - **My account:** total, purse, set aside, today's result, trades and risk left; the account's trades; for each exit
-  rule (T1, STEP, PROTECT) the net result, win rate, average win, average loss and biggest fall; and NORMAL and RISKY
+  rule (T1, STEP, PROTECT, LOCK) the net result, win rate, average win, average loss and biggest fall; and NORMAL and RISKY
   apart.
 - **All channel calls:** the watch-only calls with why they were not traded, and the same exit-rule table over every
   call followed (account and watch only, 1 lot each). Never part of the account's result.
@@ -285,9 +285,14 @@ after it. Send different messages and compare the PLAN with what you meant.
   - `STEP`: target 1 moves the stop to the buy price, target 2 moves it to target 1, and so on; the last target
     sells all.
   - `PROTECT`: halfway to target 1 moves the stop to the buy price; target 1 sells all.
+  - `LOCK` (28 Dec 2026): target 1 moves the stop to target 1; halfway to the next target, and that target, move it
+    up again (targets 70 / 85 / 100: stop 70, 77.50, 85, 92.50); the last target sells all at exactly that price.
+    Before target 1 the call's stop loss works at or below; from target 1 on, only a price strictly below the stop
+    sells. Every raised stop is saved at once, with the highest price, so a restart keeps it.
 - For every rule: after target 1 the stop is never below the buy price; only our live prices are used, never the
   channel's claimed results. A sale at a target is booked at the target price; a fall through a stop at the first
-  price at or below it. A bot call may name another rule: `EXIT STEP` or `EXIT PROTECT`.
+  price at or below it (LOCK after target 1: strictly below). A bot call may name another rule: `EXIT STEP`,
+  `EXIT PROTECT` or `EXIT LOCK`.
 
 Limits are in `src/main/resources/application.yml`. Telegram messages cannot change them.
 

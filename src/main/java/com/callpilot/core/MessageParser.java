@@ -87,7 +87,8 @@ public final class MessageParser {
                         case "T1" -> ExitRule.T1;
                         case "STEP" -> ExitRule.STEP;
                         case "PROTECT" -> ExitRule.PROTECT;
-                        default -> throw new CallPilotException("EXIT must be T1, STEP or PROTECT.");
+                        case "LOCK" -> ExitRule.LOCK;
+                        default -> throw new CallPilotException("EXIT must be T1, STEP, PROTECT or LOCK.");
                     };
                 }
                 default -> throw new CallPilotException(

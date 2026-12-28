@@ -46,7 +46,7 @@ class RuleReportTest {
                 r(ExitRule.T1, "-200", true, Tag.BTST), r(ExitRule.PROTECT, "0", false, Tag.NORMAL));
         List<RuleReport.Stats> account = RuleReport.of(results, x -> !x.watchOnly());
         List<RuleReport.Stats> all = RuleReport.of(results, x -> true);
-        assertEquals(List.of(ExitRule.T1, ExitRule.STEP, ExitRule.PROTECT), account.stream().map(RuleReport.Stats::rule).toList());
+        assertEquals(List.of(ExitRule.T1, ExitRule.STEP, ExitRule.PROTECT, ExitRule.LOCK), account.stream().map(RuleReport.Stats::rule).toList());
         assertMoney("400", account.get(0).net());
         assertMoney("200", all.get(0).net());
         assertEquals(0, account.get(1).trades());

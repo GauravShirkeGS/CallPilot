@@ -9,7 +9,7 @@ public class CommandHandler {
             ENTRY 150
             SL 146
             TARGET 158
-            EXIT T1   (optional: T1, STEP or PROTECT)
+            EXIT T1   (optional: T1, STEP, PROTECT or LOCK)
             REASON breakout   (optional, last line)
 
             EXIT TATASTEEL - sell everything

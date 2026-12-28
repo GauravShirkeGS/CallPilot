@@ -716,8 +716,9 @@ public class TradingEngine {
             int before = p.openQuantity;
             BigDecimal stopBefore = p.stop;
             String event = p.onPrice(price, clock.instant());
-            // Sales and the main trade's stop are saved at once; comparison stops wait for the regular save.
-            changed |= event != null || p.openQuantity != before || (p.main && p.stop.compareTo(stopBefore) != 0);
+            // Sales and every raised stop (main and comparison) are saved at once, with the highest price, so a
+            // restart cannot lose them.
+            changed |= event != null || p.openQuantity != before || p.stop.compareTo(stopBefore) != 0;
             if (p.main && event != null) {
                 if (p.isOpen()) {
                     int sold = before - p.openQuantity;

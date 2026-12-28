@@ -17,7 +17,7 @@ class MessageParserTest {
                 ExitRule.STEP, null, "strong volume today", false), b);
         CallPilotException old = org.junit.jupiter.api.Assertions.assertThrows(CallPilotException.class,
                 () -> parser.parse("BUY INFY ENTRY 1500 SL 1480 TARGET 1540 EXIT HALF"));
-        assertEquals("EXIT must be T1, STEP or PROTECT.", old.getMessage());
+        assertEquals("EXIT must be T1, STEP, PROTECT or LOCK.", old.getMessage());
     }
 
     @Test

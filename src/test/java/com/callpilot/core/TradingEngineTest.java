@@ -92,7 +92,7 @@ class TradingEngineTest {
     void quantityComesFromTheRiskLimit() {
         assertEquals("Accepted.", say(CALL));
         assertEquals(125, call().main().quantity);
-        assertEquals(4, call().positions.size()); // the main trade and one per exit rule
+        assertEquals(5, call().positions.size()); // the main trade and one per exit rule
     }
 
     @Test

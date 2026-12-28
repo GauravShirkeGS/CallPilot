@@ -21,7 +21,8 @@
   and "++"), max loss ₹2,100 per day. Total ≤ ₹10,500 after a close: no new trades until RESUME (`app_state.paused`).
 - NORMAL and RISKY traded, results kept apart by tag. BTST and commodities never traded. Stock calls and calls
   skipped by a limit are WATCH ONLY (1 lot, `watch_only`), never part of the account's results.
-- Exits: T1 (main, sell all at target 1); STEP and PROTECT compared in the background. After T1 the stop is never
+- Exits: T1 (main, sell all at target 1); STEP, PROTECT and LOCK (V8: stop to T1, then halfway steps, strictly
+  below sells, last target sells all) compared in the background. After T1 the stop is never
   below the buy price. Only our live prices, never the channel's claims. Old rules FULL/HALF_TRAIL/TRAIL/MANUAL are
   gone (V7 CHECK).
 - Entry tolerance: stocks 0.3%, options 1%, "160 ++" up to 2% above. All limits in `application.yml`.

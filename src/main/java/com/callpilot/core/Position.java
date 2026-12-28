@@ -1,6 +1,7 @@
 package com.callpilot.core;
 
 import java.math.BigDecimal;
+import java.math.RoundingMode;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.util.List;
@@ -100,15 +101,18 @@ public class Position {
         if (!isOpen()) {
             return null;
         }
-        if (price.compareTo(stop) <= 0) {
+        List<BigDecimal> levels = targets.isEmpty() ? List.of(target) : targets;
+        BigDecimal t1 = levels.get(0);
+        // LOCK, once its stop is at target 1 or higher: only a price strictly below the stop sells.
+        boolean strict = rule == ExitRule.LOCK && (high.compareTo(t1) >= 0 || stop.compareTo(t1) >= 0);
+        int belowStop = price.compareTo(stop);
+        if (strict ? belowStop < 0 : belowStop <= 0) {
             // Filled at the traded price, which can be worse than the stop when the price gaps down.
             String reason = stop.compareTo(initialStop) > 0 ? "Raised stop" : "Stop loss";
             sell(openQuantity, price, reason, now);
             return reason + " hit";
         }
         high = high.max(price);
-        List<BigDecimal> levels = targets.isEmpty() ? List.of(target) : targets;
-        BigDecimal t1 = levels.get(0);
         String event = null;
         // Every rule: once target 1 has been reached, the stop is never below the buy price.
         if (high.compareTo(t1) >= 0 && stop.compareTo(buyPrice) < 0) {
@@ -146,8 +150,43 @@ public class Position {
                     return "Target " + reached + " reached, stop moved to target " + (reached - 1);
                 }
             }
+            case LOCK -> {
+                BigDecimal last = levels.get(levels.size() - 1);
+                if (price.compareTo(last) >= 0) {
+                    sell(openQuantity, last, levels.size() == 1 ? "Target 1" : "Last target", now);
+                    return levels.size() == 1 ? "Target 1 reached" : "Last target reached";
+                }
+                // Worked out from the highest price, so it is the same after a restart.
+                List<BigDecimal> steps = lockLevels(levels);
+                int reached = -1;
+                for (int i = 0; i < steps.size(); i++) {
+                    if (high.compareTo(steps.get(i)) >= 0) {
+                        reached = i;
+                    }
+                }
+                if (reached >= 0 && stop.compareTo(steps.get(reached)) < 0) {
+                    raiseStop(steps.get(reached));
+                    int target = reached / 2 + 1;
+                    return reached % 2 == 0
+                            ? "Target " + target + " reached, stop moved to target " + target
+                            : "Halfway to target " + (target + 1) + ", stop moved to " + steps.get(reached).toPlainString();
+                }
+            }
         }
         return event;
+    }
+
+    /**
+     * LOCK's stop levels below the last target: target 1, halfway to target 2, target 2, halfway to target 3, and so
+     * on. Halfway points are rounded down to the paisa.
+     */
+    static List<BigDecimal> lockLevels(List<BigDecimal> targets) {
+        List<BigDecimal> steps = new java.util.ArrayList<>();
+        for (int i = 0; i < targets.size() - 1; i++) {
+            steps.add(targets.get(i));
+            steps.add(targets.get(i).add(targets.get(i + 1)).divide(BigDecimal.valueOf(2), 2, RoundingMode.DOWN));
+        }
+        return steps;
     }
 
     public void raiseStop(BigDecimal to) {
