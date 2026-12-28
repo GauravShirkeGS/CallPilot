@@ -77,14 +77,20 @@ public class AppConfig {
     }
 
     @Bean
+    com.callpilot.core.IndexHistory indexHistory() {
+        return new com.callpilot.core.IndexHistory();
+    }
+
+    @Bean
     JdbcPriceTape priceTape(org.springframework.jdbc.core.JdbcTemplate jdbc) {
         return new JdbcPriceTape(jdbc);
     }
 
     @Bean
     TradingEngine engine(CallPilotProperties p, PriceFeed feed, JdbcStore store, TelegramBot bot,
-                         AngelContractBook contracts, JdbcPriceTape tape) {
+                         AngelContractBook contracts, JdbcPriceTape tape, com.callpilot.core.IndexHistory indexes) {
         TradingEngine engine = new TradingEngine(p.toSettings(), feed, store, bot, Clock.system(IST), contracts);
+        engine.setIndexHistory(indexes);
         engine.setTape(tape); // before start, so a restart keeps watching today's bought calls for the tape
         engine.start();
         if (feed instanceof AngelOnePriceFeed live) {

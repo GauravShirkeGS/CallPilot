@@ -267,6 +267,16 @@ biggest fall, once for all calls and once for only the calls where 2 lots pass t
 worked out again for 2 lots (brokerage is per order, so they are not doubled). Each call shows the 2-lot cost and risk,
 and is marked when it is over the risk limit or more than the capital could pay. The account still trades 1 lot.
 
+## Call details
+
+Every call, watch-only too, saves: post time, buy time and minutes from post to buy, days to expiry, index (underlying),
+CE/PE, tag, risk to the stop loss and reward to target 1 at the buy price (for its quantity, before charges), the
+highest and lowest price after the buy while it is followed, and the index level at the post with its move over the
+15 minutes before (V12). Anything not known is saved as empty, never guessed: for example the index values with
+simulated prices, or when no index level from 15 minutes earlier was seen. Index levels come from Angel One's index
+tokens under their own `INDEX:` names; they are information only and never used as an option price. The dashboard's
+trades tables show the times, the sale, the highest and lowest price and the channel's claimed range.
+
 ## Daily summary (15:35)
 
 Once per trading day at 15:35, also when there were no trades, Telegram gets the day's summary: each account trade

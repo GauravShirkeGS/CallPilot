@@ -95,6 +95,13 @@ public class TradingEngine {
                 .forEach(c -> prices.watch(c.instrument(), c.lastPrice != null ? c.lastPrice : c.entry));
     }
 
+    /** Recent index levels, only saved as call details. */
+    private IndexHistory indexes = IndexHistory.NONE;
+
+    public synchronized void setIndexHistory(IndexHistory history) {
+        this.indexes = history == null ? IndexHistory.NONE : history;
+    }
+
     /** Extra lines for STATUS, such as the health checks. */
     private java.util.function.Supplier<List<String>> extraStatus = List::of;
 
@@ -197,6 +204,13 @@ public class TradingEngine {
         call.watchReason = watch ? d.skips().get(0) : null;
         call.status = TradeCall.Status.WAITING;
         call.createdAt = clock.instant();
+        call.postedAt = sentAt;
+        if (call.contract != null) {
+            call.daysToExpiry = (int) java.time.temporal.ChronoUnit.DAYS.between(call.tradeDate, call.contract.expiry());
+            Instant at = sentAt != null ? sentAt : call.createdAt;
+            call.indexAtCall = indexes.levelAt(call.contract.underlying(), at).orElse(null);
+            call.indexMove15m = indexes.move(call.contract.underlying(), at, Duration.ofMinutes(15)).orElse(null);
+        }
         store.save(call);
         calls.add(call);
         prices.watch(call.instrument(), call.entry);
@@ -754,6 +768,15 @@ public class TradingEngine {
                     call.lotSize(), call.chargeKind(), day));
         }
         call.status = TradeCall.Status.OPEN;
+        call.boughtAt = clock.instant();
+        call.riskToSl = price.subtract(call.stopLoss).multiply(BigDecimal.valueOf(qty));
+        call.rewardToT1 = targets.get(0).subtract(price).multiply(BigDecimal.valueOf(qty));
+        if (call.postedAt != null) {
+            call.minutesToEntry = BigDecimal.valueOf(Duration.between(call.postedAt, call.boughtAt).toMillis())
+                    .divide(BigDecimal.valueOf(60_000), 2, RoundingMode.HALF_UP);
+        }
+        call.highAfterBuy = price;
+        call.lowAfterBuy = price;
         store.save(call);
         tapeRecord(call, price);
         String what = call.isOption()
@@ -786,6 +809,10 @@ public class TradingEngine {
             return;
         }
         call.lastPrice = price;
+        if (call.highAfterBuy != null) {
+            call.highAfterBuy = call.highAfterBuy.max(price);
+            call.lowAfterBuy = call.lowAfterBuy.min(price);
+        }
         boolean changed = false;
         for (Position p : call.positions) {
             int before = p.openQuantity;

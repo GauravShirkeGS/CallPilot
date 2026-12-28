@@ -22,6 +22,7 @@ public class DashboardController {
     @GetMapping(value = "/", produces = "text/html;charset=UTF-8")
     public String dashboard() {
         return DashboardPage.render(engine.snapshot(), store.latestPosts(30), store.latestMessages(), Instant.now(), health.lines(),
-                com.callpilot.core.TwoLots.of(store.finishedAccountCalls(), settings));
+                com.callpilot.core.TwoLots.of(store.finishedAccountCalls(), settings),
+                store.claimsOf(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))));
     }
 }

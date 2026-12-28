@@ -31,12 +31,13 @@ public final class DashboardPage {
 
     public static String render(Snapshot s, List<JdbcStore.PostRow> posts, List<JdbcStore.LoggedMessage> messages,
                                 Instant now) {
-        return render(s, posts, messages, now, List.of(), null);
+        return render(s, posts, messages, now, List.of(), null, Map.of());
     }
 
     /** health: one line per health check, then information lines such as the last post time. */
     public static String render(Snapshot s, List<JdbcStore.PostRow> posts, List<JdbcStore.LoggedMessage> messages,
-                                Instant now, List<String> health, com.callpilot.core.TwoLots.Report twoLots) {
+                                Instant now, List<String> health, com.callpilot.core.TwoLots.Report twoLots,
+                                Map<java.util.UUID, com.callpilot.core.DailySummary.ClaimRange> claims) {
         StringBuilder b = new StringBuilder(16384).append(HEAD);
         Account a = s.account();
         b.append("<header><h1>CallPilot</h1><p>Paper trading").append(s.simulatedPrices() ? " with simulated prices" : " with live Angel One prices")
@@ -68,7 +69,7 @@ public final class DashboardPage {
                 .append(" · total = capital + realised results after charges; purse = the lower of capital and total.</p>");
         List<TradeCall> mine = s.calls().stream().filter(c -> !c.watchOnly).toList();
         b.append("<h3>Trades</h3>");
-        callTable(b, mine, false, "No account trades today.");
+        callTable(b, mine, false, "No account trades today.", claims);
         b.append("<h3>Exit rules on my account</h3>");
         ruleTable(b, s.accountRules());
         b.append("<h3>NORMAL and RISKY apart (main rule)</h3><div class=scroll><table><tr><th>Tag")
@@ -87,7 +88,7 @@ public final class DashboardPage {
         b.append("<section><h2>All channel calls</h2><p>Every call that was followed: the account's trades and the "
                 + "watch-only calls (BTST, stocks, and calls skipped by a limit). Watch-only calls are 1 lot on live prices, "
                 + "never the account's money and never part of its result.</p><h3>Watch only</h3>");
-        callTable(b, watched, true, "No watch-only calls today.");
+        callTable(b, watched, true, "No watch-only calls today.", claims);
         b.append("<h3>Exit rules on all calls</h3>");
         ruleTable(b, s.channelRules());
         b.append("</section>");
@@ -196,14 +197,15 @@ public final class DashboardPage {
                 .append("</tr>");
     }
 
-    private static void callTable(StringBuilder b, List<TradeCall> calls, boolean watch, String empty) {
+    private static void callTable(StringBuilder b, List<TradeCall> calls, boolean watch, String empty,
+                                  Map<java.util.UUID, com.callpilot.core.DailySummary.ClaimRange> claims) {
         if (calls.isEmpty()) {
             b.append("<p class=empty>").append(empty).append("</p>");
             return;
         }
         b.append("<div class=scroll><table><tr><th>Stock / option<th>Status<th>").append(watch ? "Why not traded" : "Exit rule")
                 .append("<th class=n>Quantity open<th class=n>Bought<th class=n>Last<th class=n>Stop loss<th class=n>Targets<th class=n>")
-                .append(watch ? "Would have made" : "Booked").append("</tr>");
+                .append(watch ? "Would have made" : "Booked").append("<th>Details</tr>");
         for (TradeCall c : calls) {
             Position m = c.main();
             b.append("<tr><td><b>").append(esc(c.name())).append("</b>")
@@ -215,9 +217,33 @@ public final class DashboardPage {
                     .append("<td class=n>").append(c.lastPrice == null ? "–" : rupees(c.lastPrice))
                     .append("<td class=n>").append(rupees(m == null ? c.stopLoss : m.stop))
                     .append("<td class=n>").append(targets(c))
-                    .append("<td class=n>").append(m == null ? "–" : c.unreliable ? "not counted" : money(m.net())).append("</tr>");
+                    .append("<td class=n>").append(m == null ? "–" : c.unreliable ? "not counted" : money(m.net()))
+                    .append("<td><small>").append(details(c, m, claims.get(c.id))).append("</small></tr>");
         }
         b.append("</table></div>");
+    }
+
+    /** Times, sale, highest and lowest after the buy, and the channel's claimed range. Unknown values are left out. */
+    private static String details(TradeCall c, Position m, com.callpilot.core.DailySummary.ClaimRange claim) {
+        List<String> parts = new java.util.ArrayList<>();
+        if (c.postedAt != null) {
+            parts.add("posted " + TIME.format(c.postedAt));
+        }
+        if (c.boughtAt != null) {
+            parts.add("bought " + TIME.format(c.boughtAt)
+                    + (c.minutesToEntry != null ? " (" + c.minutesToEntry.stripTrailingZeros().toPlainString() + " min)" : ""));
+        }
+        if (m != null && !m.isOpen() && m.closedAt != null) {
+            parts.add("sold " + TIME.format(m.closedAt) + " at " + rupees(com.callpilot.core.DailySummary.soldAt(m)));
+        }
+        if (c.highAfterBuy != null) {
+            parts.add("high " + rupees(c.highAfterBuy) + ", low " + rupees(c.lowAfterBuy));
+        }
+        if (claim != null) {
+            parts.add("channel claimed " + claim.from().stripTrailingZeros().toPlainString() + " to "
+                    + claim.to().stripTrailingZeros().toPlainString());
+        }
+        return parts.isEmpty() ? "–" : esc(String.join(" · ", parts));
     }
 
     private static String targets(TradeCall c) {

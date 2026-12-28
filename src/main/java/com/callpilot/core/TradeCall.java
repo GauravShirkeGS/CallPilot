@@ -81,6 +81,25 @@ public class TradeCall {
         return contract == null ? Charges.Kind.EQUITY : contract.chargeKind();
     }
 
+    // ---- Details saved for later study (owner, 28 Dec 2026). null means unknown: never guessed.
+    /** When the channel posted the call. */
+    public java.time.Instant postedAt;
+    /** When the main position was bought. */
+    public java.time.Instant boughtAt;
+    /** Calendar days from the trade date to the option's expiry. */
+    public Integer daysToExpiry;
+    /** At the buy: (buy - stop loss) x quantity, and (target 1 - buy) x quantity, before charges. */
+    public java.math.BigDecimal riskToSl;
+    public java.math.BigDecimal rewardToT1;
+    /** Minutes from the post to the buy. */
+    public java.math.BigDecimal minutesToEntry;
+    /** Highest and lowest live price after the buy, while the call was followed. */
+    public java.math.BigDecimal highAfterBuy;
+    public java.math.BigDecimal lowAfterBuy;
+    /** The index level at the post and its change over the 15 minutes before. Information only, never a price. */
+    public java.math.BigDecimal indexAtCall;
+    public java.math.BigDecimal indexMove15m;
+
     public Position main() {
         return positions.stream().filter(p -> p.main).findFirst().orElse(null);
     }

@@ -160,7 +160,7 @@ public final class DailySummary {
     }
 
     /** The average sale price of a closed position. */
-    static BigDecimal soldAt(Position p) {
+    public static BigDecimal soldAt(Position p) {
         return p.buyPrice.add(p.gross.divide(BigDecimal.valueOf(p.quantity), 2, RoundingMode.HALF_UP));
     }
 

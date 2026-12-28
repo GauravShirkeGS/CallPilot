@@ -57,6 +57,13 @@ public class JdbcStore implements Store, PostLog {
                     o != null ? o.token() : s != null ? s.token() : null, c.unreliable, c.entryHigh,
                     c.targets.isEmpty() ? null : c.targets.stream().map(BigDecimal::toPlainString).collect(Collectors.joining("/")),
                     c.tag.name(), c.watchOnly, c.watchReason);
+            jdbc.update("""
+                    UPDATE trade_call SET posted_at = ?, bought_at = ?, days_to_expiry = ?, risk_to_sl = ?, reward_to_t1 = ?,
+                        minutes_to_entry = ?, high_after_buy = ?, low_after_buy = ?, index_at_call = ?, index_move_15m = ?
+                    WHERE id = ?""",
+                    c.postedAt == null ? null : Timestamp.from(c.postedAt), c.boughtAt == null ? null : Timestamp.from(c.boughtAt),
+                    c.daysToExpiry, c.riskToSl, c.rewardToT1, c.minutesToEntry, c.highAfterBuy, c.lowAfterBuy, c.indexAtCall,
+                    c.indexMove15m, c.id);
             List<Object[]> rows = c.positions.stream().map(p -> new Object[] {
                     p.id, c.id, p.main, p.rule.name(), p.quantity, p.openQuantity, p.buyPrice, p.initialStop, p.stop,
                     p.target, p.trail, p.high, p.halfBooked, p.gross, p.charges, p.exitReason,
@@ -357,6 +364,19 @@ public class JdbcStore implements Store, PostLog {
         c.tag = Tag.valueOf(rs.getString("tag"));
         c.watchOnly = rs.getBoolean("watch_only");
         c.watchReason = rs.getString("watch_reason");
+        Timestamp posted = rs.getTimestamp("posted_at");
+        c.postedAt = posted == null ? null : posted.toInstant();
+        Timestamp bought = rs.getTimestamp("bought_at");
+        c.boughtAt = bought == null ? null : bought.toInstant();
+        int days = rs.getInt("days_to_expiry");
+        c.daysToExpiry = rs.wasNull() ? null : days;
+        c.riskToSl = rs.getBigDecimal("risk_to_sl");
+        c.rewardToT1 = rs.getBigDecimal("reward_to_t1");
+        c.minutesToEntry = rs.getBigDecimal("minutes_to_entry");
+        c.highAfterBuy = rs.getBigDecimal("high_after_buy");
+        c.lowAfterBuy = rs.getBigDecimal("low_after_buy");
+        c.indexAtCall = rs.getBigDecimal("index_at_call");
+        c.indexMove15m = rs.getBigDecimal("index_move_15m");
         if (rs.getString("instrument").equals("EQ") && rs.getString("token") != null) {
             c.stock = new Stock(c.symbol, rs.getString("exchange"), rs.getString("token"), c.symbol + "-EQ", null);
         }
