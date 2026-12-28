@@ -10,15 +10,18 @@ public class DashboardController {
     private final TradingEngine engine;
     private final JdbcStore store;
     private final HealthRunner health;
+    private final com.callpilot.core.Settings settings;
 
-    public DashboardController(TradingEngine engine, JdbcStore store, HealthRunner health) {
+    public DashboardController(TradingEngine engine, JdbcStore store, HealthRunner health, CallPilotProperties p) {
         this.engine = engine;
         this.store = store;
         this.health = health;
+        this.settings = p.toSettings();
     }
 
     @GetMapping(value = "/", produces = "text/html;charset=UTF-8")
     public String dashboard() {
-        return DashboardPage.render(engine.snapshot(), store.latestPosts(30), store.latestMessages(), Instant.now(), health.lines());
+        return DashboardPage.render(engine.snapshot(), store.latestPosts(30), store.latestMessages(), Instant.now(), health.lines(),
+                com.callpilot.core.TwoLots.of(store.finishedAccountCalls(), settings));
     }
 }

@@ -102,6 +102,23 @@ public class JdbcStore implements Store, PostLog {
         jdbc.update("UPDATE app_state SET stopped = ? WHERE id = 1", stopped);
     }
 
+    /** The account's finished calls of every day (not watch-only, not UNRELIABLE), with their positions. */
+    public List<TradeCall> finishedAccountCalls() {
+        List<TradeCall> calls = jdbc.query("""
+                SELECT * FROM trade_call WHERE status = 'CLOSED' AND NOT watch_only AND NOT unreliable
+                AND EXISTS (SELECT 1 FROM position p WHERE p.call_id = trade_call.id) ORDER BY created_at""",
+                (rs, i) -> call(rs));
+        for (TradeCall c : calls) {
+            c.positions.addAll(jdbc.query("SELECT * FROM position WHERE call_id = ? ORDER BY is_main DESC, exit_rule",
+                    (rs, i) -> position(rs), c.id));
+            c.positions.forEach(p -> {
+                p.chargeKind = c.chargeKind();
+                p.targets = c.targets == null || c.targets.isEmpty() ? List.of(p.target) : List.copyOf(c.targets);
+            });
+        }
+        return calls;
+    }
+
     /** Every call of one day, account and watch-only, with its positions. */
     public List<TradeCall> callsOf(LocalDate day) {
         List<TradeCall> calls = jdbc.query("SELECT * FROM trade_call WHERE trade_date = ? ORDER BY created_at",

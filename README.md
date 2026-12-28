@@ -260,6 +260,13 @@ user environment variables (the script never reads them). Logs go to `logs\`. Te
 `scripts\test-start-callpilot.ps1` (stand-in programs only). Reader tests: `cd reader` then
 `python -m unittest test_reader`.
 
+## 2 lots instead of 1 (dashboard, display only)
+
+Under "My account", the account's finished trades are shown again with 2 lots: for each exit rule the total and the
+biggest fall, once for all calls and once for only the calls where 2 lots pass the per-trade risk limit. Charges are
+worked out again for 2 lots (brokerage is per order, so they are not doubled). Each call shows the 2-lot cost and risk,
+and is marked when it is over the risk limit or more than the capital could pay. The account still trades 1 lot.
+
 ## Daily summary (15:35)
 
 Once per trading day at 15:35, also when there were no trades, Telegram gets the day's summary: each account trade

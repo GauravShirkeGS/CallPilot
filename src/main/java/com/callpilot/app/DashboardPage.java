@@ -31,12 +31,12 @@ public final class DashboardPage {
 
     public static String render(Snapshot s, List<JdbcStore.PostRow> posts, List<JdbcStore.LoggedMessage> messages,
                                 Instant now) {
-        return render(s, posts, messages, now, List.of());
+        return render(s, posts, messages, now, List.of(), null);
     }
 
     /** health: one line per health check, then information lines such as the last post time. */
     public static String render(Snapshot s, List<JdbcStore.PostRow> posts, List<JdbcStore.LoggedMessage> messages,
-                                Instant now, List<String> health) {
+                                Instant now, List<String> health, com.callpilot.core.TwoLots.Report twoLots) {
         StringBuilder b = new StringBuilder(16384).append(HEAD);
         Account a = s.account();
         b.append("<header><h1>CallPilot</h1><p>Paper trading").append(s.simulatedPrices() ? " with simulated prices" : " with live Angel One prices")
@@ -76,7 +76,11 @@ public final class DashboardPage {
         for (Map.Entry<Tag, RuleReport.Stats> e : s.accountByTag().entrySet()) {
             statsRow(b, e.getKey().name(), e.getValue());
         }
-        b.append("</table></div></section>");
+        b.append("</table></div>");
+        if (twoLots != null) {
+            twoLots(b, twoLots);
+        }
+        b.append("</section>");
 
         // ---- All channel calls
         List<TradeCall> watched = s.calls().stream().filter(c -> c.watchOnly).toList();
@@ -126,6 +130,49 @@ public final class DashboardPage {
 
     private static final String STATS_HEAD = "<th class=n>Trades<th class=n>Net result<th class=n>Win rate"
             + "<th class=n>Average win<th class=n>Average loss<th class=n>Biggest fall</tr>";
+
+    /** The account's finished trades again with 2 lots. Display only. */
+    private static void twoLots(StringBuilder b, com.callpilot.core.TwoLots.Report r) {
+        b.append("<h3>2 lots instead of 1 (display only)</h3><p>The account's finished trades with 2 lots, after the "
+                + "charges for 2 lots. The account still trades 1 lot; nothing here changes a decision.</p>");
+        if (r.calls().isEmpty()) {
+            b.append("<p class=empty>No finished account trades yet.</p>");
+            return;
+        }
+        b.append("<div class=scroll><table><tr><th>Exit rule<th>All calls: trades<th>Net<th>Biggest fall"
+                + "<th>Within the risk limit: trades<th>Net<th>Biggest fall</tr>");
+        for (int i = 0; i < r.allCalls().size(); i++) {
+            RuleReport.Stats all = r.allCalls().get(i);
+            RuleReport.Stats within = r.withinRisk().get(i);
+            b.append("<tr><td>").append(all.rule().name())
+                    .append("<td class=n>").append(all.trades()).append("<td class=n>").append(money(all.net()))
+                    .append("<td class=n>").append(fall(all.biggestFall()))
+                    .append("<td class=n>").append(within.trades()).append("<td class=n>").append(money(within.net()))
+                    .append("<td class=n>").append(fall(within.biggestFall())).append("</tr>");
+        }
+        b.append("</table></div><div class=scroll><table><tr><th>Call<th>2 lots cost<th>2 lots risk<th>With 2 lots ("
+                + "main rule)<th>Note</tr>");
+        for (com.callpilot.core.TwoLots.CallRow row : r.calls()) {
+            List<String> notes = new java.util.ArrayList<>();
+            if (!row.withinRisk()) {
+                notes.add("over the risk limit");
+            }
+            if (!row.affordable()) {
+                notes.add("the account could not afford it");
+            }
+            java.math.BigDecimal main = row.netByRule().get(row.call().rule);
+            b.append(notes.isEmpty() ? "<tr><td>" : "<tr class=stop><td>").append(esc(row.call().name()))
+                    .append(" <small>").append(row.call().tradeDate).append("</small>")
+                    .append("<td class=n>").append(rupees(row.cost())).append("<td class=n>").append(rupees(row.risk()))
+                    .append("<td class=n>").append(main == null ? "–" : money(main))
+                    .append("<td>").append(notes.isEmpty() ? "passes" : String.join(", ", notes)).append("</tr>");
+        }
+        b.append("</table></div>");
+    }
+
+    private static String fall(java.math.BigDecimal f) {
+        return f.signum() == 0 ? rupees(f) : money(f.negate());
+    }
 
     private static void ruleTable(StringBuilder b, List<RuleReport.Stats> rules) {
         int finished = rules.isEmpty() ? 0 : rules.get(0).trades();
