@@ -62,6 +62,12 @@ public class TradingEngine {
     /** The account's realised result of the days before pastResultDay, from the store. */
     private BigDecimal pastResult = BigDecimal.ZERO;
     private LocalDate pastResultDay;
+    /** Where the price sequence of bought calls goes; nothing by default. */
+    private PriceTape tape = PriceTape.NONE;
+    /** The last price put on the tape for each call, to skip repeats. */
+    private final Map<UUID, BigDecimal> taped = new java.util.HashMap<>();
+    /** Calls whose tape has ended at square-off. */
+    private final Set<UUID> tapeEnded = new HashSet<>();
 
     public TradingEngine(Settings settings, PriceFeed prices, Store store, Notifier notifier, Clock clock) {
         this(settings, prices, store, notifier, clock, ContractBook.NONE);
@@ -85,8 +91,47 @@ public class TradingEngine {
         pastResultDay = null;
         calls.clear();
         calls.addAll(store.loadCurrent(today()));
-        calls.stream().filter(TradeCall::needsPrices)
+        calls.stream().filter(c -> c.needsPrices() || taping(c))
                 .forEach(c -> prices.watch(c.instrument(), c.lastPrice != null ? c.lastPrice : c.entry));
+    }
+
+    public synchronized void setTape(PriceTape tape) {
+        this.tape = tape == null ? PriceTape.NONE : tape;
+    }
+
+    /** A call bought today keeps its price recorded until square-off, even after every position has closed. */
+    private boolean taping(TradeCall call) {
+        return tape != PriceTape.NONE && call.tradeDate.equals(today()) && !call.positions.isEmpty()
+                && !tapeEnded.contains(call.id) && now().toLocalTime().isBefore(settings.squareOff());
+    }
+
+    private void tapeRecord(TradeCall call, BigDecimal price) {
+        BigDecimal last = taped.get(call.id);
+        if (last == null || last.compareTo(price) != 0) {
+            taped.put(call.id, price);
+            tape.record(call.id, call.symbol, price, clock.instant());
+        }
+    }
+
+    /** After the price checks: puts each bought call's current price on the tape, and ends it at square-off. */
+    private void recordTape() {
+        if (tape == PriceTape.NONE) {
+            return;
+        }
+        LocalDate today = today();
+        for (TradeCall call : List.copyOf(calls)) {
+            if (!call.tradeDate.equals(today) || call.positions.isEmpty() || tapeEnded.contains(call.id)) {
+                continue;
+            }
+            boolean last = !taping(call);
+            prices.exitPrice(call.symbol).ifPresent(price -> tapeRecord(call, price));
+            if (last) {
+                // The square-off price is the last one; after that the symbol is no longer needed for the tape.
+                tapeEnded.add(call.id);
+                taped.remove(call.id);
+                release(call);
+            }
+        }
     }
 
     // ---- Requests from Telegram -------------------------------------------------------------
@@ -590,6 +635,7 @@ public class TradingEngine {
             }
             release(call);
         }
+        recordTape();
         calls.removeIf(c -> !c.needsPrices() && c.tradeDate.isBefore(today()));
         saveChangedPrices();
     }
@@ -681,6 +727,7 @@ public class TradingEngine {
         }
         call.status = TradeCall.Status.OPEN;
         store.save(call);
+        tapeRecord(call, price);
         String what = call.isOption()
                 ? quantityText(call, qty) + " " + call.contract.label() + " at " + rupees(price) + " premium"
                         + "\nExpiry " + call.contract.expiryText() + " · " + call.contract.exchange()
@@ -796,7 +843,7 @@ public class TradingEngine {
     }
 
     private void release(TradeCall call) {
-        if (calls.stream().noneMatch(c -> c.symbol.equals(call.symbol) && c.needsPrices())) {
+        if (calls.stream().noneMatch(c -> c.symbol.equals(call.symbol) && (c.needsPrices() || taping(c)))) {
             prices.unwatch(call.symbol);
         }
     }

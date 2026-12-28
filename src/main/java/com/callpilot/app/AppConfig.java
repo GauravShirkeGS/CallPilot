@@ -77,9 +77,15 @@ public class AppConfig {
     }
 
     @Bean
+    JdbcPriceTape priceTape(org.springframework.jdbc.core.JdbcTemplate jdbc) {
+        return new JdbcPriceTape(jdbc);
+    }
+
+    @Bean
     TradingEngine engine(CallPilotProperties p, PriceFeed feed, JdbcStore store, TelegramBot bot,
-                         AngelContractBook contracts) {
+                         AngelContractBook contracts, JdbcPriceTape tape) {
         TradingEngine engine = new TradingEngine(p.toSettings(), feed, store, bot, Clock.system(IST), contracts);
+        engine.setTape(tape); // before start, so a restart keeps watching today's bought calls for the tape
         engine.start();
         if (feed instanceof AngelOnePriceFeed live) {
             live.onUpdate(new EngineRunner(engine::onPrices));

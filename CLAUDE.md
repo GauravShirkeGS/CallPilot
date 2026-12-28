@@ -28,6 +28,8 @@
 - Entry tolerance: stocks 0.3%, options 1%, "160 ++" up to 2% above. All limits in `application.yml`.
 - Dashboard: "My account" apart from "All channel calls" (per rule: net, win rate, average win/loss, biggest fall,
   `RuleReport`), then every channel post with understood / decision / reason (`channel_post_result`).
+- Price tape (V9 `price_tick`): `PriceTape` in core, `JdbcPriceTape` writes batches on a background thread. Bought
+  calls are taped until square-off, repeats skipped. `record()` must never block.
 - Dry run: `CallPilotDryRun` (read-only connection, fresh engine per call, no prices, no Telegram).
   Expected: example posts 1-3 buy 1 lot (lot 20), post 4 refused as a commodity.
 

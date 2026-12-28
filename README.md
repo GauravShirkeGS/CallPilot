@@ -237,6 +237,14 @@ CallPilot again.
   "last trade unknown" and quiet contracts are simply not bought (the safe side).
 - Whether the quote accepts BSE F&O (BFO) tokens.
 
+## Price tape
+
+Every bought call - the account's and the watch-only ones - has its live prices saved in `price_tick` (call, symbol,
+price, time) from the buy until square-off (15:10), even after all its positions have closed. Repeated identical prices
+are skipped. The prices are queued and written in batches of up to 1,000 every 2 seconds by a background thread, so
+trading never waits for the database; if the database is down a batch is dropped with a warning. After a restart,
+today's bought calls are watched again. This is for replaying new exit rules fairly later (V9).
+
 ## Dry run (read-only)
 
 Shows what CallPilot would decide for every recorded channel post, without trading, saving or sending anything. Each
