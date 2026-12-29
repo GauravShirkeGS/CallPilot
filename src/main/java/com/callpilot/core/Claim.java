@@ -15,7 +15,10 @@ import java.util.regex.Pattern;
  * @param targetsDone the highest target the post says was reached (1 for "first tg done"), or null
  */
 public record Claim(String summary, BigDecimal price, BigDecimal from, BigDecimal to, Integer targetsDone,
-                    boolean allTargets, boolean slHit, BigDecimal slUpdate, boolean active, boolean book) {
+                    boolean allTargets, boolean slHit, BigDecimal slUpdate, Activity activity, boolean book) {
+    /** "Active", "Wait for active" and "Not active": three different updates (owner, 29 Dec 2026). */
+    public enum Activity { ACTIVE, WAIT, NOT_ACTIVE }
+
     private static final String N = "(\\d{1,6}(?:\\.\\d{1,2})?)";
     private static final Pattern PRICE = Pattern.compile(N);
     private static final Pattern MOVE = Pattern.compile("\\b" + N + "\\s+TO\\s+" + N + "\\b");
@@ -24,8 +27,9 @@ public record Claim(String summary, BigDecimal price, BigDecimal from, BigDecima
     private static final Pattern BOOK = Pattern.compile("\\bBOOK\\s+(?:YOUR\\s+)?PRO+F+I?TS?\\b");
     private static final Pattern SL_HIT = Pattern.compile("\\bSL\\s+HIT\\b");
     private static final Pattern SL_UPDATE = Pattern.compile("\\bSL\\s+UPDATED?\\s+(?:TO\\s+)?" + N + "\\b");
-    private static final Pattern WAIT = Pattern.compile("\\bWAIT\\s+FOR\\s+ACTIVE\\b");
-    private static final Pattern ACTIVE = Pattern.compile("\\bACTIVE\\b");
+    private static final Pattern WAIT = Pattern.compile("\\bWAIT\\s+(?:FOR\\s+)?(?:IT\\s+TO\\s+(?:BE\\s+)?)?ACTIV(?:E|ATE|ATED)\\b");
+    private static final Pattern NOT_ACTIVE = Pattern.compile("\\b(?:NOT|NO|NT)\\s+(?:YET\\s+)?ACTIV(?:E|ATED)\\b");
+    private static final Pattern ACTIVE = Pattern.compile("\\bACTIV(?:E|ATED)\\b");
 
     /** The claim in a post, or null when the post is not an update. */
     public static Claim parse(String text) {
@@ -37,7 +41,8 @@ public record Claim(String summary, BigDecimal price, BigDecimal from, BigDecima
         List<String> parts = new ArrayList<>();
         BigDecimal price = null, from = null, to = null, slUpdate = null;
         Integer targets = null;
-        boolean all = false, slHit = false, active = false, book = false;
+        boolean all = false, slHit = false, book = false;
+        Activity activity = null;
         if (PRICE.matcher(t).matches()) {
             price = new BigDecimal(t);
             parts.add("price " + t);
@@ -81,16 +86,20 @@ public record Claim(String summary, BigDecimal price, BigDecimal from, BigDecima
             book = true;
             parts.add("book profit");
         }
-        if (WAIT.matcher(t).find()) {
+        if (NOT_ACTIVE.matcher(t).find()) {
+            activity = Activity.NOT_ACTIVE;
+            parts.add("not active");
+        } else if (WAIT.matcher(t).find()) {
+            activity = Activity.WAIT;
             parts.add("wait for active");
         } else if (ACTIVE.matcher(t).find()) {
-            active = true;
+            activity = Activity.ACTIVE;
             parts.add("active");
         }
         if (parts.isEmpty()) {
             return null;
         }
-        return new Claim(String.join(", ", parts), price, from, to, targets, all, slHit, slUpdate, active, book);
+        return new Claim(String.join(", ", parts), price, from, to, targets, all, slHit, slUpdate, activity, book);
     }
 
     private static String ordinal(int n) {

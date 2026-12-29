@@ -53,6 +53,11 @@ class ChannelHandlerTest {
                     .map(e -> e.post().eventId()).toList();
         }
 
+        public Optional<java.util.UUID> callOf(long eventId) {
+            return entries.stream().filter(e -> e.post().eventId() == eventId && e.callId() != null)
+                    .map(Entry::callId).findFirst();
+        }
+
         private static boolean isCall(Entry e) {
             return e.kind().equals("CALL") || e.kind().equals("REFUSED");
         }

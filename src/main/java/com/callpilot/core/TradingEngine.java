@@ -102,6 +102,80 @@ public class TradingEngine {
         this.indexes = history == null ? IndexHistory.NONE : history;
     }
 
+    // ---- The channel's "Active", "Wait for active" and "Not active" -----------------------------
+
+    /** The latest call that is still waiting or open (account or watch-only), if any. */
+    public synchronized Optional<UUID> latestLiveCall() {
+        return calls.stream().filter(TradingEngine::waitingOrOpen).max(Comparator.comparing(c -> c.createdAt)).map(c -> c.id);
+    }
+
+    public synchronized boolean isWaitingOrOpen(UUID id) {
+        return calls.stream().anyMatch(c -> c.id.equals(id) && waitingOrOpen(c));
+    }
+
+    private static boolean waitingOrOpen(TradeCall c) {
+        return c.status == TradeCall.Status.WAITING || c.status == TradeCall.Status.OPEN;
+    }
+
+    /**
+     * Acts on what the channel said about one call. ACTIVE and WAIT are recorded. NOT_ACTIVE cancels a call that was
+     * not bought yet, and sells an open main trade at the live price (at the next price when there is none now). The
+     * comparison positions are not sold: they record what the trade would have made without this exit.
+     */
+    public synchronized String onChannelStatus(UUID callId, Claim.Activity what, Instant at) {
+        TradeCall call = calls.stream().filter(c -> c.id.equals(callId)).findFirst().orElse(null);
+        if (call == null || !waitingOrOpen(call)) {
+            return "nothing done: the call is no longer waiting or open";
+        }
+        Instant when = at != null ? at : clock.instant();
+        switch (what) {
+            case ACTIVE -> {
+                if (call.activeAt == null) {
+                    call.activeAt = when;
+                }
+                store.save(call);
+                return "ACTIVE recorded for " + call.name();
+            }
+            case WAIT -> {
+                if (call.waitAt == null) {
+                    call.waitAt = when;
+                }
+                store.save(call);
+                return "WAIT recorded for " + call.name();
+            }
+            default -> {
+                if (call.notActiveAt == null) {
+                    call.notActiveAt = when;
+                }
+                if (call.status == TradeCall.Status.WAITING) {
+                    cancel(call, "the channel said NOT ACTIVE");
+                    tell(call, call.name() + " was not bought: the channel said NOT ACTIVE.", null);
+                    return "NOT ACTIVE: " + call.name() + " was not bought yet, so it was cancelled";
+                }
+                Optional<BigDecimal> price = prices.exitPrice(call.symbol);
+                if (price.isPresent()) {
+                    sellOnNotActive(call, price.get());
+                    return "NOT ACTIVE: " + call.name() + " was sold at the live price " + rupees(price.get());
+                }
+                store.save(call);
+                return "NOT ACTIVE: " + call.name() + " has no live price now; it is sold at the next one";
+            }
+        }
+    }
+
+    /** Sells the main trade after NOT ACTIVE. The comparison positions carry on. */
+    private void sellOnNotActive(TradeCall call, BigDecimal price) {
+        Position m = call.main();
+        if (m == null || !m.isOpen()) {
+            return;
+        }
+        call.lastPrice = price;
+        m.sell(m.openQuantity, price, "Channel: NOT ACTIVE", clock.instant());
+        mainClosed(call, "The channel said NOT ACTIVE: sold at the live price.");
+        unsaved.remove(call);
+        store.save(call);
+    }
+
     /** Extra lines for STATUS, such as the health checks. */
     private java.util.function.Supplier<List<String>> extraStatus = List::of;
 
@@ -674,6 +748,9 @@ public class TradingEngine {
                 closePositions(call, price, expiring ? "Expiry day square-off" : "Square-off time");
             } else if (isMarketOpen() || !settings.enforceMarketHours()) {
                 applyPrice(call, price);
+                if (call.notActiveAt != null && call.main() != null && call.main().isOpen()) {
+                    sellOnNotActive(call, price);
+                }
             }
             release(call);
         }
@@ -747,8 +824,12 @@ public class TradingEngine {
             cancel(call, "the price (" + rupees(price) + ") is already at or below the stop loss");
             return;
         }
+        if (price.compareTo(call.target) >= 0) {
+            cancel(call, "the price (" + rupees(price) + ") reached target 1 before it was bought");
+            return;
+        }
         BigDecimal[] window = entryWindow(call.isOption(), call.entry, call.entryHigh, call.entryAbove);
-        if (price.compareTo(window[0]) < 0 || price.compareTo(window[1]) > 0 || price.compareTo(call.target) >= 0) {
+        if (price.compareTo(window[0]) < 0 || price.compareTo(window[1]) > 0) {
             return;
         }
         int qty = quantityOf(call);

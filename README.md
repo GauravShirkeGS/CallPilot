@@ -272,6 +272,16 @@ left out and counted. Column (a) of the account table is checked against the acc
 a warning shows if they differ. The daily loss limit is not applied. Under 20 trades: "Too few trades to decide".
 The account still trades 1 lot.
 
+## Channel status updates: Active, Wait for active, Not active
+
+These are three different updates (V13 corrected old posts saved as "active"). Each is linked to the call it replies
+to, or else to the latest waiting or open call; if a newer call post (for example a refused one) came after that call,
+it is unclear and nothing is done (the reason is saved with the post). ACTIVE and WAIT are recorded on the call.
+NOT ACTIVE cancels a call not bought yet, and sells a bought one at the live price (at the next price if there is
+none at that moment). The comparison positions are not sold, so the T1 test shows what the trade would have made
+without this exit (shown in the trades table). A call is also cancelled if the live price reaches target 1 before it
+was bought.
+
 ## Call details
 
 Every call, watch-only too, saves: post time, buy time and minutes from post to buy, days to expiry, index (underlying),

@@ -35,6 +35,8 @@
   table must equal the real option result (checked, tested). Never changes a decision.
 - Call details (V12 columns on trade_call): set in `accept`/`tryFill`/`applyPrice`; index levels from `IndexWatcher` into
   `IndexHistory`, information only (never a price). NULL = unknown.
+- Channel status (V13): `Claim.Activity` ACTIVE/WAIT/NOT_ACTIVE; `ChannelHandler.status` links (reply, else latest live
+  call unless a newer call post); `TradingEngine.onChannelStatus`. NOT_ACTIVE sells the main trade only.
 - Daily summary: `DailySummary` (core) + `SummaryRunner`, 15:35 once per trading day, late at next start (V11).
 - Price tape (V9 `price_tick`): `PriceTape` in core, `JdbcPriceTape` writes batches on a background thread. Bought
   calls are taped until square-off, repeats skipped. `record()` must never block.

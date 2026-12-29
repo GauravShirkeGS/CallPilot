@@ -262,6 +262,15 @@ public final class DashboardPage {
         if (c.highAfterBuy != null) {
             parts.add("high " + rupees(c.highAfterBuy) + ", low " + rupees(c.lowAfterBuy));
         }
+        if (c.activeAt != null) {
+            parts.add("ACTIVE at " + TIME.format(c.activeAt));
+        }
+        if (c.notActiveAt != null) {
+            Position t1 = c.positions.stream().filter(p -> !p.main && p.rule == com.callpilot.core.ExitRule.T1).findFirst().orElse(null);
+            parts.add("NOT ACTIVE at " + TIME.format(c.notActiveAt) + (t1 == null ? ""
+                    : t1.isOpen() ? "; without this exit: T1 test still running"
+                    : "; without this exit (T1 test): " + (t1.net().signum() > 0 ? "+" : "") + rupees(t1.net())));
+        }
         if (claim != null) {
             parts.add("channel claimed " + claim.from().stripTrailingZeros().toPlainString() + " to "
                     + claim.to().stripTrailingZeros().toPlainString());

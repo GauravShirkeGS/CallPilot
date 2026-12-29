@@ -59,11 +59,12 @@ public class JdbcStore implements Store, PostLog {
                     c.tag.name(), c.watchOnly, c.watchReason);
             jdbc.update("""
                     UPDATE trade_call SET posted_at = ?, bought_at = ?, days_to_expiry = ?, risk_to_sl = ?, reward_to_t1 = ?,
-                        minutes_to_entry = ?, high_after_buy = ?, low_after_buy = ?, index_at_call = ?, index_move_15m = ?
+                        minutes_to_entry = ?, high_after_buy = ?, low_after_buy = ?, index_at_call = ?, index_move_15m = ?,
+                        active_at = ?, wait_at = ?, not_active_at = ?
                     WHERE id = ?""",
                     c.postedAt == null ? null : Timestamp.from(c.postedAt), c.boughtAt == null ? null : Timestamp.from(c.boughtAt),
                     c.daysToExpiry, c.riskToSl, c.rewardToT1, c.minutesToEntry, c.highAfterBuy, c.lowAfterBuy, c.indexAtCall,
-                    c.indexMove15m, c.id);
+                    c.indexMove15m, ts(c.activeAt), ts(c.waitAt), ts(c.notActiveAt), c.id);
             List<Object[]> rows = c.positions.stream().map(p -> new Object[] {
                     p.id, c.id, p.main, p.rule.name(), p.quantity, p.openQuantity, p.buyPrice, p.initialStop, p.stop,
                     p.target, p.trail, p.high, p.halfBooked, p.gross, p.charges, p.exitReason,
@@ -327,6 +328,12 @@ public class JdbcStore implements Store, PostLog {
     }
 
     @Override
+    public Optional<UUID> callOf(long eventId) {
+        return jdbc.query("SELECT call_id FROM channel_post_result WHERE event_id = ? AND call_id IS NOT NULL",
+                (rs, i) -> rs.getObject(1, UUID.class), eventId).stream().findFirst();
+    }
+
+    @Override
     public List<Long> callEvents(long channelId, Instant from, Instant upTo) {
         return jdbc.query("""
                 SELECT event_id FROM channel_post_result WHERE channel_id = ? AND kind IN ('CALL', 'REFUSED')
@@ -336,6 +343,14 @@ public class JdbcStore implements Store, PostLog {
 
     public void markChannelPost(long id) {
         jdbc.update("UPDATE app_state SET last_channel_event_id = ? WHERE id = 1", id);
+    }
+
+    private static Timestamp ts(Instant t) {
+        return t == null ? null : Timestamp.from(t);
+    }
+
+    private static Instant instant(Timestamp t) {
+        return t == null ? null : t.toInstant();
     }
 
     private static TradeCall call(ResultSet rs) throws SQLException {
@@ -377,6 +392,9 @@ public class JdbcStore implements Store, PostLog {
         c.lowAfterBuy = rs.getBigDecimal("low_after_buy");
         c.indexAtCall = rs.getBigDecimal("index_at_call");
         c.indexMove15m = rs.getBigDecimal("index_move_15m");
+        c.activeAt = instant(rs.getTimestamp("active_at"));
+        c.waitAt = instant(rs.getTimestamp("wait_at"));
+        c.notActiveAt = instant(rs.getTimestamp("not_active_at"));
         if (rs.getString("instrument").equals("EQ") && rs.getString("token") != null) {
             c.stock = new Stock(c.symbol, rs.getString("exchange"), rs.getString("token"), c.symbol + "-EQ", null);
         }

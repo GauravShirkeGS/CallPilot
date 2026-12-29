@@ -81,6 +81,11 @@ public class TradeCall {
         return contract == null ? Charges.Kind.EQUITY : contract.chargeKind();
     }
 
+    /** When the channel said "Active", "Wait for active" and "Not active" about this call, if it did. */
+    public java.time.Instant activeAt;
+    public java.time.Instant waitAt;
+    public java.time.Instant notActiveAt;
+
     // ---- Details saved for later study (owner, 28 Dec 2026). null means unknown: never guessed.
     /** When the channel posted the call. */
     public java.time.Instant postedAt;

@@ -45,6 +45,12 @@ public class ChannelHandler {
         if (result instanceof Result.Ignored) {
             Plan.log("channel post", text, "Not a call and not an update. Nothing will be done.");
             log.save(new PostLog.Entry(post, "IGNORED", null, "", "NOTHING", "not a call and not an update", null, null, null));
+        } else if (result instanceof Result.Update u && u.claim().activity() != null) {
+            Long[] link = {PostLog.link(post, log)};
+            String done = status(post, u.claim().activity(), link);
+            Plan.log("channel post", text, "Status update from the channel (" + u.claim().summary() + "): " + done + ".");
+            log.save(new PostLog.Entry(post, "UPDATE", null, u.claim().summary(), "STATUS UPDATE", done, null, link[0],
+                    u.claim()));
         } else if (result instanceof Result.Update u) {
             Long call = PostLog.link(post, log);
             Plan.log("channel post", text, "Update from the channel (" + u.claim().summary() + "). Saved as its claim"
@@ -69,6 +75,41 @@ public class ChannelHandler {
                 log.save(new PostLog.Entry(post, "CALL", buy.tag(), understood, "REFUSED", e.getMessage(), null, null, null));
             }
         }
+    }
+
+    /**
+     * Finds the call an ACTIVE, WAIT or NOT_ACTIVE update is about and acts on it. A reply means the call it replies
+     * to. Without a reply: the latest waiting or open call, but only if no newer call post came after it (for example
+     * a refused one, which the update could be about). When unclear, nothing is done and the reason is returned.
+     * link[0] is set to the call post's event when one was found.
+     */
+    private String status(ChannelPost post, Claim.Activity what, Long[] link) {
+        java.util.UUID target;
+        if (post.replyTo() != null) {
+            if (link[0] == null) {
+                return "unclear which call: it replies to a post that is not a call. Nothing done";
+            }
+            java.util.Optional<java.util.UUID> id = log.callOf(link[0]);
+            if (id.isEmpty() || !engine.isWaitingOrOpen(id.get())) {
+                return "the call it replies to is not waiting or open. Nothing done";
+            }
+            target = id.get();
+        } else {
+            java.util.Optional<java.util.UUID> live = engine.latestLiveCall();
+            if (live.isEmpty() || post.postedAt() == null) {
+                return "unclear which call: no call is waiting or open. Nothing done";
+            }
+            java.time.LocalDate day = java.time.LocalDate.ofInstant(post.postedAt(), PostLog.IST);
+            java.util.List<Long> events = log.callEvents(post.channelId(), day.atStartOfDay(PostLog.IST).toInstant(),
+                    post.postedAt());
+            Long last = events.isEmpty() ? null : events.get(events.size() - 1);
+            if (last == null || !live.equals(log.callOf(last))) {
+                return "unclear which call: a newer call post came after the latest waiting or open call. Nothing done";
+            }
+            target = live.get();
+            link[0] = last;
+        }
+        return engine.onChannelStatus(target, what, post.postedAt());
     }
 
     private static String understood(Result result) {

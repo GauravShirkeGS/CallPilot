@@ -30,6 +30,11 @@ public interface PostLog {
      */
     List<Long> callEvents(long channelId, Instant from, Instant upTo);
 
+    /** The call that a call post (by its event id) created, if it created one. */
+    default Optional<UUID> callOf(long eventId) {
+        return Optional.empty();
+    }
+
     /**
      * The call an update is about: the post it replies to, if that is a call; without a reply, the only call posted in
      * the same channel earlier that day. Null when unclear: then the claim is saved without a call.
