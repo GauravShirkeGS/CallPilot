@@ -60,7 +60,7 @@ class LotComparisonPageTest {
     private static String page(LotComparison.Report report, List<TradeCall> calls,
                                Map<UUID, DailySummary.ClaimRange> claims) {
         TradingEngine.Account account = new TradingEngine.Account("SMALL", bd("15000"), bd("15000"), bd("15000"),
-                BigDecimal.ZERO, bd("10500"), false);
+                BigDecimal.ZERO, bd("10500"), false, true);
         TradingEngine.Snapshot s = new TradingEngine.Snapshot(false, true, BigDecimal.ZERO, bd("2100"), 0, 3, calls, account,
                 RuleReport.of(List.of(), r -> true), new LinkedHashMap<>(), RuleReport.of(List.of(), r -> true));
         return DashboardPage.render(s, List.of(), List.of(), Instant.parse("2026-12-28T10:00:00Z"), List.of("Reader: OK"),

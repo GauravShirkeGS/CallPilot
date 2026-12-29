@@ -24,6 +24,7 @@ import java.util.Map;
 public final class DashboardPage {
     private static final ZoneId IST = ZoneId.of("Asia/Kolkata");
     private static final DateTimeFormatter TIME = DateTimeFormatter.ofPattern("HH:mm:ss").withZone(IST);
+    private static final DateTimeFormatter DAY = DateTimeFormatter.ofPattern("d MMM yyyy", Locale.ENGLISH);
     private static final DateTimeFormatter DAY_TIME = DateTimeFormatter.ofPattern("d MMM HH:mm", Locale.ENGLISH).withZone(IST);
 
     private DashboardPage() {
@@ -38,6 +39,18 @@ public final class DashboardPage {
     public static String render(Snapshot s, List<JdbcStore.PostRow> posts, List<JdbcStore.LoggedMessage> messages,
                                 Instant now, List<String> health, com.callpilot.core.LotComparison.Report lots,
                                 Map<java.util.UUID, com.callpilot.core.DailySummary.ClaimRange> claims) {
+        return render(s, posts, messages, now, health, lots, claims, null);
+    }
+
+    /**
+     * The account's results before and after the rules change of rulesFrom: one (trade date, result after charges)
+     * per closed account trade, UNRELIABLE ones left out.
+     */
+    public record Periods(java.time.LocalDate rulesFrom, List<Map.Entry<java.time.LocalDate, java.math.BigDecimal>> results) {}
+
+    public static String render(Snapshot s, List<JdbcStore.PostRow> posts, List<JdbcStore.LoggedMessage> messages,
+                                Instant now, List<String> health, com.callpilot.core.LotComparison.Report lots,
+                                Map<java.util.UUID, com.callpilot.core.DailySummary.ClaimRange> claims, Periods periods) {
         StringBuilder b = new StringBuilder(16384).append(HEAD);
         Account a = s.account();
         b.append("<header><h1>CallPilot</h1><p>Paper trading").append(s.simulatedPrices() ? " with simulated prices" : " with live Angel One prices")
@@ -64,9 +77,12 @@ public final class DashboardPage {
                 .append("</dd></div><div><dt>Set aside</dt><dd>").append(rupees(a.setAside()))
                 .append("</dd></div><div><dt>Today after charges</dt><dd>").append(money(s.realisedToday()))
                 .append("</dd></div><div><dt>Trades today</dt><dd>").append(s.tradesToday()).append(s.maxTrades() > 0 ? " of " + s.maxTrades() : "")
-                .append("</dd></div><div><dt>Risk left today</dt><dd>").append(rupees(s.riskLeft())).append("</dd></div></dl>")
-                .append("<p>Capital ").append(rupees(a.capital())).append(" · new trades stop at a total of ").append(rupees(a.floor()))
+                .append("</dd></div><div><dt>Risk left today</dt><dd>").append(s.riskLeft() == null ? "no daily limit" : rupees(s.riskLeft())).append("</dd></div></dl>")
+                .append("<p>Capital ").append(rupees(a.capital())).append(a.floorStops() ? " · new trades stop at a total of " : " · warning at a total of ").append(rupees(a.floor()))
                 .append(" · total = capital + realised results after charges; purse = the lower of capital and total.</p>");
+        if (periods != null && periods.rulesFrom() != null) {
+            periods(b, periods);
+        }
         List<TradeCall> mine = s.calls().stream().filter(c -> !c.watchOnly).toList();
         b.append("<h3>Trades</h3>");
         callTable(b, mine, false, "No account trades today.", claims);
@@ -132,15 +148,33 @@ public final class DashboardPage {
             + "<th class=n>Average win<th class=n>Average loss<th class=n>Biggest fall</tr>";
 
     /** Lot sizes compared: the account's trades, then all channel calls. Display only. */
+    private static void periods(StringBuilder b, Periods p) {
+        String day = DAY.format(p.rulesFrom());
+        b.append("<h3>Before and after the rules change of ").append(day).append("</h3>")
+                .append("<div class=scroll><table><tr><th>Period<th>Trades<th>Won<th>Result after charges</tr>");
+        for (boolean after : new boolean[] {false, true}) {
+            List<java.math.BigDecimal> nets = p.results().stream()
+                    .filter(e -> !e.getKey().isBefore(p.rulesFrom()) == after).map(Map.Entry::getValue).toList();
+            long won = nets.stream().filter(n -> n.signum() > 0).count();
+            java.math.BigDecimal sum = nets.stream().reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add);
+            b.append("<tr><td>").append(after ? "From " + day + ": risk ₹3,000 a trade, most lots that fit, no daily limits"
+                    : "Before " + day + ": 1 lot, risk ₹2,100, 3 a day")
+                    .append("<td>").append(nets.size()).append("<td>").append(won).append("<td>").append(money(sum)).append("</tr>");
+        }
+        b.append("</table></div>");
+    }
+
     private static void lots(StringBuilder b, com.callpilot.core.LotComparison.Report r) {
         b.append("<section><h2>Lot sizes compared (display only)</h2><p>Each column starts at ₹15,000 and keeps its own "
                 + "balance, updated after every trade. All columns sell at the T1 prices; only the number of lots changes, "
                 + "and the charges are worked out for that size. Purse = the lower of ₹15,000 and the balance, minus "
-                + "money in the column's open trades. UNRELIABLE trades are left out. The account still trades 1 lot.</p>");
+                + "money in the column's open trades. UNRELIABLE trades are left out. Column (c) keeps the ₹2,100 risk "
+                + "limit.</p>");
         b.append("<h3>My account's trades</h3>");
         if (r.matches()) {
-            b.append("<p>Check: column (a) matches the account's real result on option trades (")
-                    .append(money(r.realAccountResult())).append(").</p>");
+            b.append("<p>Check: column (a) matches the account's real result on option trades")
+                    .append(r.rulesFrom() == null ? "" : " before " + DAY.format(r.rulesFrom()) + " (when it traded 1 lot)")
+                    .append(" (").append(money(r.realAccountResult())).append(").</p>");
         } else {
             b.append("<p class=stop>WARNING: column (a) (").append(money(r.account().stats(com.callpilot.core.LotComparison.Column.ONE).total()))
                     .append(") does not match the account's real result on option trades (").append(money(r.realAccountResult()))

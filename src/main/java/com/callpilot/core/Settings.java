@@ -23,6 +23,10 @@ import java.util.Set;
  * @param optionEntryTolerancePercent options with a plain entry ("Buy 160"): the same, on the premium
  * @param aboveMaxPercent       options "160 ++" or ABOVE 160: from 160 up to this many percent higher
  * @param mainRule              how the account's trades are closed
+ * @param fitLots               true: the most lots that fit both the purse and maxRiskPerTrade, at least 1 (lowering
+ *                              the highest buy price if needed); false: lotsPerTrade lots
+ * @param floorStops            true: new trades stop at the floor until RESUME; false: only a Telegram warning
+ *                              (maxTradesPerDay 0 and maxDailyLoss 0 switch those limits off)
  */
 public record Settings(
         String accountName,
@@ -45,7 +49,9 @@ public record Settings(
         LocalTime marketOpen,
         LocalTime lastEntry,
         LocalTime squareOff,
-        Set<LocalDate> holidays) {
+        Set<LocalDate> holidays,
+        boolean fitLots,
+        boolean floorStops) {
 
     public Settings {
         tradeTags = Set.copyOf(tradeTags);
@@ -85,6 +91,8 @@ public record Settings(
         b.lastEntry = lastEntry;
         b.squareOff = squareOff;
         b.holidays = holidays;
+        b.fitLots = fitLots;
+        b.floorStops = floorStops;
         return b;
     }
 
@@ -111,6 +119,8 @@ public record Settings(
         private LocalTime lastEntry = LocalTime.of(15, 0);
         private LocalTime squareOff = LocalTime.of(15, 10);
         private Set<LocalDate> holidays = Set.of();
+        private boolean fitLots = false;
+        private boolean floorStops = true;
 
         public Builder accountName(String v) { accountName = v; return this; }
         public Builder capital(BigDecimal v) { capital = v; return this; }
@@ -133,12 +143,14 @@ public record Settings(
         public Builder lastEntry(LocalTime v) { lastEntry = v; return this; }
         public Builder squareOff(LocalTime v) { squareOff = v; return this; }
         public Builder holidays(Set<LocalDate> v) { holidays = v; return this; }
+        public Builder fitLots(boolean v) { fitLots = v; return this; }
+        public Builder floorStops(boolean v) { floorStops = v; return this; }
 
         public Settings build() {
             return new Settings(accountName, capital, floor, lotsPerTrade, maxOpenTrades, maxTradesPerDay, maxRiskPerTrade,
                     maxDailyLoss, tradeTags, tradeStocks, entryTolerancePercent, optionEntryTolerancePercent,
                     aboveMaxPercent, entryExpiryMinutes, maxMessageAgeSeconds, mainRule, enforceMarketHours, marketOpen,
-                    lastEntry, squareOff, holidays);
+                    lastEntry, squareOff, holidays, fitLots, floorStops);
         }
     }
 }

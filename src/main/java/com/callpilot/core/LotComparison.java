@@ -54,20 +54,34 @@ public final class LotComparison {
      * account: only the calls the account took. all: account and watch-only option calls, in buy order.
      * realAccountResult: the account's real result on its option trades; column (a) of the account table must match.
      */
-    public record Report(Table account, Table all, BigDecimal realAccountResult, boolean matches) {}
+    /**
+     * The check compares column (a) with the account's real result on its option trades before rulesFrom (when the
+     * account traded 1 lot); null rulesFrom means all of them.
+     */
+    public record Report(Table account, Table all, BigDecimal realAccountResult, boolean matches, java.time.LocalDate rulesFrom) {}
+
+    /** Column (c) keeps the risk limit of 2,100 a trade, whatever the account uses now. */
+    public static final BigDecimal FIT_RISK = new BigDecimal("2100");
 
     private LotComparison() {
     }
 
     /** finished: finished option calls (others are ignored), UNRELIABLE ones included so they can be counted. */
     public static Report of(List<TradeCall> finished, Settings settings) {
+        return of(finished, settings, null);
+    }
+
+    public static Report of(List<TradeCall> finished, Settings settings, java.time.LocalDate rulesFrom) {
         List<TradeCall> usable = finished.stream().filter(c -> c.isOption() && closedAt(c, settings) != null).toList();
         List<TradeCall> account = usable.stream().filter(c -> !c.watchOnly).toList();
         Table a = table(account, settings);
         Table all = table(usable, settings);
-        BigDecimal real = account.stream().filter(c -> !c.unreliable && c.main() != null && !c.main().isOpen())
+        List<TradeCall> oneLot = rulesFrom == null ? account
+                : account.stream().filter(c -> c.tradeDate.isBefore(rulesFrom)).toList();
+        BigDecimal real = oneLot.stream().filter(c -> !c.unreliable && c.main() != null && !c.main().isOpen())
                 .map(c -> c.main().net()).reduce(BigDecimal.ZERO, BigDecimal::add);
-        return new Report(a, all, real, a.stats(Column.ONE).total().compareTo(real) == 0);
+        BigDecimal column = oneLot == account ? a.stats(Column.ONE).total() : table(oneLot, settings).stats(Column.ONE).total();
+        return new Report(a, all, real, column.compareTo(real) == 0, rulesFrom);
     }
 
     private static Position rulePosition(TradeCall c, Settings settings) {
@@ -153,11 +167,11 @@ public final class LotComparison {
                     case TWO -> lots = byPurse >= 2 ? 2 : 0;
                     case FIT -> {
                         int byRisk = riskPerLot == null || riskPerLot.signum() <= 0 ? Integer.MAX_VALUE
-                                : settings.maxRiskPerTrade().divide(riskPerLot, 0, RoundingMode.DOWN).intValue();
+                                : FIT_RISK.divide(riskPerLot, 0, RoundingMode.DOWN).intValue();
                         lots = Math.min(byPurse, byRisk);
                         if (lots == 0 && byRisk == 0) {
                             why = "1 lot risks " + TradingEngine.rupees(riskPerLot) + ", over the "
-                                    + TradingEngine.rupees(settings.maxRiskPerTrade()) + " limit";
+                                    + TradingEngine.rupees(FIT_RISK) + " limit";
                         }
                     }
                     default -> lots = byPurse;

@@ -21,12 +21,14 @@ callpilot:
   account:
     name: SMALL
     capital: ${ACCOUNT_CAPITAL:15000}
-    floor: ${ACCOUNT_FLOOR:10500}                     # new trades stop at this total until RESUME
-    lots-per-trade: ${LOTS_PER_TRADE:1}
+    floor: ${ACCOUNT_FLOOR:10500}                     # a Telegram warning at this total (floor-stops: false)
+    floor-stops: false                                # true: new trades stop at the floor until RESUME
+    lots-per-trade: ${LOTS_PER_TRADE:1}                # used only with fit-lots: false
+    fit-lots: true                                    # the most lots that fit the purse and max-risk-per-trade, at least 1
     max-open-trades: ${MAX_OPEN_TRADES:1}             # 0 = no limit
-    max-trades-per-day: ${MAX_TRADES_PER_DAY:3}       # 0 = no daily count
-    max-risk-per-trade: ${MAX_RISK_PER_TRADE:2100}    # entry to stop loss (from the top for ranges and ++), before charges
-    max-daily-loss: ${MAX_DAILY_LOSS:2100}
+    max-trades-per-day: ${MAX_TRADES_PER_DAY:0}       # 0 = no daily count (paper rules from 30 Dec 2026)
+    max-risk-per-trade: ${MAX_RISK_PER_TRADE:3000}    # entry to stop loss (from the top for ranges and ++), before charges
+    max-daily-loss: ${MAX_DAILY_LOSS:0}               # 0 = no daily loss limit
     trade-tags: [NORMAL, RISKY]                       # BTST is never traded (watch only)
     trade-stocks: false                               # stock calls are watch only
     full-enabled: false                               # the FULL account is not built; true refuses to start

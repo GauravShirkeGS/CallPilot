@@ -272,6 +272,17 @@ left out and counted. Column (a) of the account table is checked against the acc
 a warning shows if they differ. The daily loss limit is not applied. Under 20 trades: "Too few trades to decide".
 The account still trades 1 lot.
 
+## Paper account rules from 30 Dec 2026
+
+No daily loss limit and no daily count; 1 open trade at a time; every trade keeps its stop loss and sells all at
+target 1. Risk is at most 3,000 a trade (from the top of the entry to the stop loss, before charges), and the account
+buys the most lots that fit both that risk and the purse, at least 1 (`fit-lots: true`). If 1 lot does not fit at the
+top of the entry, the highest buy price is lowered (to a 0.05 step) until it does; the call is watch only only when
+even the bottom of the entry does not fit. A total of 10,500 is a Telegram warning, not a stop (`floor-stops: false`).
+The background comparison positions are 1 lot each. The change date is saved (V14, `app_state.rules_from`) and the
+dashboard shows the account's results before and after it; the lot comparison's check of column (a) only covers the
+1-lot trades before it.
+
 ## Channel status updates: Active, Wait for active, Not active
 
 These are three different updates (V13 corrected old posts saved as "active"). Each is linked to the call it replies

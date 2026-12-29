@@ -59,6 +59,7 @@ public class TradingEngine {
     private boolean stopped;
     /** True after the account total fell to the floor; only RESUME clears it. */
     private boolean paused;
+    private boolean floorWarned;
     /** The account's realised result of the days before pastResultDay, from the store. */
     private BigDecimal pastResult = BigDecimal.ZERO;
     private LocalDate pastResultDay;
@@ -275,6 +276,8 @@ public class TradingEngine {
         call.rawMessage = rawMessage;
         call.riskBudget = d.risk();
         call.watchOnly = watch;
+        call.planQty = watch ? null : d.quantity();
+        call.maxBuy = watch ? null : d.maxBuy();
         call.watchReason = watch ? d.skips().get(0) : null;
         call.status = TradeCall.Status.WAITING;
         call.createdAt = clock.instant();
@@ -298,12 +301,23 @@ public class TradingEngine {
         }
         if (call.status == TradeCall.Status.OPEN) {
             return new Accepted(call.id, watch, watch ? head + "Following 1 lot from " + rupees(call.main().buyPrice) + "."
-                    : "Accepted.");
+                    : settings.fitLots() ? "Accepted: " + quantityText(call, call.main().quantity) + "." : "Accepted.");
         }
-        BigDecimal[] window = entryWindow(call.isOption(), call.entry, call.entryHigh, call.entryAbove);
-        return new Accepted(call.id, watch, head + (watch ? "Waiting" : "Accepted. Waiting") + " for " + d.name()
+        BigDecimal[] window = buyWindow(call);
+        String size = watch || !settings.fitLots() ? "" : ": " + quantityText(call, quantityOf(call)) + ",";
+        return new Accepted(call.id, watch, head + (watch ? "Waiting" : "Accepted" + size + (size.isEmpty() ? ". Waiting" : " waiting")) + " for " + d.name()
                 + " to trade from " + rupees(window[0]) + " to " + rupees(window[1])
+                + (call.maxBuy != null ? " (highest buy price lowered so 1 lot fits)" : "")
                 + " (up to " + settings.entryExpiryMinutes() + " minutes).");
+    }
+
+    /** Where this call may be bought: its entry window, with the top lowered to maxBuy when that was needed. */
+    private BigDecimal[] buyWindow(TradeCall call) {
+        BigDecimal[] w = entryWindow(call.isOption(), call.entry, call.entryHigh, call.entryAbove);
+        if (call.maxBuy != null && call.maxBuy.compareTo(w[1]) < 0) {
+            w[1] = call.maxBuy;
+        }
+        return w;
     }
 
     /**
@@ -327,7 +341,9 @@ public class TradingEngine {
      */
     private record Draft(Contract contract, Stock stock, String symbol, String name, int quantity, BigDecimal top,
                          BigDecimal risk, BigDecimal cost, BigDecimal budget, BigDecimal purseLeft,
-                         String contractProblem, List<String> problems, List<String> skips) {}
+                         String contractProblem, List<String> problems, List<String> skips, BigDecimal maxBuy) {}
+
+    private static final BigDecimal TICK = new BigDecimal("0.05");
 
     private Draft draft(Command.Buy cmd, Instant sentAt) {
         List<String> problems = new ArrayList<>();
@@ -360,7 +376,8 @@ public class TradingEngine {
         String symbol = contract != null ? contract.tradingSymbol() : cmd.symbol();
         String name = contract != null ? contract.fullName() : cmd.symbol();
         if (cmd.option() != null && contract == null) {
-            return new Draft(null, null, symbol, name, 0, null, null, null, null, null, contractProblem, problems, List.of());
+            return new Draft(null, null, symbol, name, 0, null, null, null, null, null, contractProblem, problems, List.of(),
+                    null);
         }
         if (contract != null && contract.expiry().equals(today()) && !now().toLocalTime().isBefore(settings.lastEntry())) {
             problems.add(name + " expires today, and new trades on it stop at " + settings.lastEntry() + ".");
@@ -384,7 +401,7 @@ public class TradingEngine {
         if (stopped) {
             skips.add("New trades are blocked by STOP ALL. Send RESUME to allow them.");
         }
-        if (paused) {
+        if (paused && settings.floorStops()) {
             skips.add("The account total fell to the floor of " + rupees(settings.floor()) + ". Send RESUME to trade again.");
         }
         List<TradeCall> active = accountCalls().filter(TradeCall::isLive).toList();
@@ -397,18 +414,58 @@ public class TradingEngine {
             skips.add("Daily limit of " + settings.maxTradesPerDay() + " trades reached.");
         }
         int qty = settings.lotsPerTrade() * lot;
+        BigDecimal budget = settings.maxDailyLoss().signum() == 0 ? settings.maxRiskPerTrade()
+                : settings.maxRiskPerTrade().min(remainingLossLimit());
+        BigDecimal purseLeft = purseLeft(null);
+        BigDecimal fullTop = top;
+        BigDecimal fullRiskPerUnit = riskPerUnit;
+        BigDecimal maxBuy = null;
+        boolean fitSkipped = false;
+        if (settings.fitLots()) {
+            // The most lots that fit both the purse and the risk limit, at least 1. If 1 lot does not fit at the top
+            // of the entry, the highest buy price is lowered until it does; skipped only if the bottom does not fit.
+            BigDecimal lotBd = BigDecimal.valueOf(lot);
+            boolean fromTop = cmd.entryHigh() != null || cmd.above();
+            BigDecimal byRisk = cmd.stopLoss().add(budget.divide(lotBd, 2, RoundingMode.DOWN));
+            BigDecimal cap = top;
+            if (fromTop || cmd.entry().compareTo(byRisk) > 0) {
+                cap = cap.min(byRisk);
+            }
+            cap = cap.min(purseLeft.max(BigDecimal.ZERO).divide(lotBd, 2, RoundingMode.DOWN));
+            cap = cap.divide(TICK, 0, RoundingMode.DOWN).multiply(TICK).setScale(2, RoundingMode.UNNECESSARY);
+            BigDecimal bottom = entryWindow(contract != null, cmd.entry(), cmd.entryHigh(), cmd.above())[0];
+            if (cap.compareTo(bottom) < 0 || cap.compareTo(cmd.stopLoss()) <= 0) {
+                fitSkipped = true;
+                BigDecimal riskAtBottom = (fromTop ? bottom : cmd.entry().min(bottom)).subtract(cmd.stopLoss()).multiply(lotBd);
+                skips.add("Even at the bottom of the entry (" + rupees(bottom) + ") 1 lot of " + name + " does not fit: it risks "
+                        + rupees(riskAtBottom) + " (limit " + rupees(budget) + ") and costs " + rupees(bottom.multiply(lotBd))
+                        + " (the purse has " + rupees(purseLeft.max(BigDecimal.ZERO)) + ").");
+            } else {
+                riskFrom = fromTop ? cap : cmd.entry().min(cap);
+                riskPerUnit = riskFrom.subtract(cmd.stopLoss());
+                BigDecimal riskPerLot = riskPerUnit.multiply(lotBd);
+                int byRiskLots = riskPerLot.signum() <= 0 ? Integer.MAX_VALUE
+                        : budget.divide(riskPerLot, 0, RoundingMode.DOWN).intValue();
+                int byPurseLots = purseLeft.divide(cap.multiply(lotBd), 0, RoundingMode.DOWN).intValue();
+                qty = Math.max(1, Math.min(byRiskLots, byPurseLots)) * lot;
+                if (cap.compareTo(top) < 0) {
+                    maxBuy = cap;
+                }
+                top = cap;
+            }
+        }
         BigDecimal risk = riskPerUnit.multiply(BigDecimal.valueOf(qty));
         BigDecimal cost = top.multiply(BigDecimal.valueOf(qty));
-        BigDecimal budget = settings.maxRiskPerTrade().min(remainingLossLimit());
-        BigDecimal purseLeft = purseLeft(null);
         String what = sizeText(contract != null, qty, lot);
-        if (risk.compareTo(budget) > 0) {
+        if (fitSkipped) {
+            // already explained
+        } else if (risk.compareTo(budget) > 0) {
             skips.add(capitalise(what) + " of " + name + " risks " + rupees(risk) + " (from " + rupees(riskFrom)
                     + " to the stop loss " + rupees(cmd.stopLoss()) + "). Limit: " + rupees(settings.maxRiskPerTrade())
                     + " per trade" + (budget.compareTo(settings.maxRiskPerTrade()) < 0
                     ? ", " + rupees(budget.max(BigDecimal.ZERO)) + " left of today's loss limit" : "") + ".");
         }
-        if (cost.compareTo(purseLeft) > 0) {
+        if (!fitSkipped && cost.compareTo(purseLeft) > 0) {
             skips.add(capitalise(what) + " of " + name + " costs " + rupees(cost) + " at " + rupees(top) + ". The purse has "
                     + rupees(purseLeft.max(BigDecimal.ZERO)) + ".");
         }
@@ -418,12 +475,15 @@ public class TradingEngine {
             problems.add("There is already an active " + (watch ? "watch-only call" : "trade") + " in " + name + ".");
         }
         if (watch) {
-            // Watch only: what 1 lot would make.
+            // Watch only: what 1 lot would make, over the whole entry.
             qty = lot;
-            risk = riskPerUnit.multiply(BigDecimal.valueOf(qty));
+            top = fullTop;
+            maxBuy = null;
+            risk = fullRiskPerUnit.multiply(BigDecimal.valueOf(qty));
             cost = top.multiply(BigDecimal.valueOf(qty));
         }
-        return new Draft(contract, stock, symbol, name, qty, top, risk, cost, budget, purseLeft, contractProblem, problems, skips);
+        return new Draft(contract, stock, symbol, name, qty, top, risk, cost, budget, purseLeft, contractProblem, problems,
+                skips, maxBuy);
     }
 
     private static String sizeText(boolean option, int qty, int lot) {
@@ -648,7 +708,7 @@ public class TradingEngine {
                 .append(rupees(a.purse())).append(a.setAside().signum() > 0 ? ", set aside " + rupees(a.setAside()) : "")
                 .append("\nToday after charges: ").append(rupees(s.realisedToday()))
                 .append("\nTrades: ").append(s.tradesToday()).append(s.maxTrades() > 0 ? " of " + s.maxTrades() : "")
-                .append("\nRisk left today: ").append(rupees(s.riskLeft()));
+                .append("\nRisk left today: ").append(s.riskLeft() == null ? "no daily loss limit" : rupees(s.riskLeft()));
         long watching = s.calls().stream().filter(c -> c.watchOnly && c.isLive()).count();
         for (TradeCall c : s.calls()) {
             if (c.watchOnly) {
@@ -828,7 +888,7 @@ public class TradingEngine {
             cancel(call, "the price (" + rupees(price) + ") reached target 1 before it was bought");
             return;
         }
-        BigDecimal[] window = entryWindow(call.isOption(), call.entry, call.entryHigh, call.entryAbove);
+        BigDecimal[] window = buyWindow(call);
         if (price.compareTo(window[0]) < 0 || price.compareTo(window[1]) > 0) {
             return;
         }
@@ -843,9 +903,9 @@ public class TradingEngine {
         List<BigDecimal> targets = call.targets == null || call.targets.isEmpty() ? List.of(call.target) : call.targets;
         call.positions.add(Position.open(true, call.rule, qty, price, call.stopLoss, targets, call.trail,
                 call.lotSize(), call.chargeKind(), day));
-        // The same trade under every exit rule, to compare them on exactly the same calls.
+        // The same trade under every exit rule, 1 lot each, to compare them on exactly the same calls.
         for (ExitRule rule : ExitRule.values()) {
-            call.positions.add(Position.open(false, rule, qty, price, call.stopLoss, targets, call.trail,
+            call.positions.add(Position.open(false, rule, settings.fitLots() ? call.lotSize() : qty, price, call.stopLoss, targets, call.trail,
                     call.lotSize(), call.chargeKind(), day));
         }
         call.status = TradeCall.Status.OPEN;
@@ -872,9 +932,12 @@ public class TradingEngine {
                 + "\nAt risk: " + rupees(call.main().openRisk()) + " before charges", call.id);
     }
 
-    /** lotsPerTrade lots for the account; 1 lot for a watch-only call. A stock's lot is 1 share. */
+    /** The planned quantity (or lotsPerTrade lots) for the account; 1 lot for a watch-only call. A stock's lot is 1 share. */
     private int quantityOf(TradeCall call) {
-        return call.watchOnly ? call.lotSize() : settings.lotsPerTrade() * call.lotSize();
+        if (call.watchOnly) {
+            return call.lotSize();
+        }
+        return call.planQty != null ? call.planQty : settings.lotsPerTrade() * call.lotSize();
     }
 
     private static String quantityText(TradeCall call, int qty) {
@@ -959,9 +1022,22 @@ public class TradingEngine {
         checkFloor();
     }
 
-    /** Stops new trades when the account total has fallen to the floor. Checked when a trade closes. */
+    /**
+     * At the floor: with floorStops, new trades stop until RESUME; without it, a Telegram warning once, repeated only
+     * after the total has been above the floor again. Checked when a trade closes.
+     */
     private void checkFloor() {
         BigDecimal total = total();
+        if (!settings.floorStops()) {
+            if (total.compareTo(settings.floor()) > 0) {
+                floorWarned = false;
+            } else if (!floorWarned) {
+                floorWarned = true;
+                notifier.send("WARNING: the account total " + rupees(total) + " is at or below " + rupees(settings.floor())
+                        + ". Paper trading carries on (this is a warning, not a stop).", null);
+            }
+            return;
+        }
         if (!paused && total.compareTo(settings.floor()) <= 0) {
             paused = true;
             store.setPaused(true);
@@ -1047,7 +1123,7 @@ public class TradingEngine {
             Position m = c.main();
             return m.buyPrice.multiply(BigDecimal.valueOf(m.openQuantity));
         }
-        BigDecimal top = entryWindow(c.isOption(), c.entry, c.entryHigh, c.entryAbove)[1];
+        BigDecimal top = buyWindow(c)[1];
         return top.multiply(BigDecimal.valueOf(quantityOf(c)));
     }
 
@@ -1127,7 +1203,7 @@ public class TradingEngine {
 
     /** The account: total = capital + realised results; purse = min(capital, total); setAside = what is above the capital. */
     public record Account(String name, BigDecimal capital, BigDecimal total, BigDecimal purse, BigDecimal setAside,
-                          BigDecimal floor, boolean paused) {}
+                          BigDecimal floor, boolean paused, boolean floorStops) {}
 
     /**
      * accountRules: each exit rule on the account's calls; accountByTag: the main rule on NORMAL and on RISKY account
@@ -1149,9 +1225,11 @@ public class TradingEngine {
         List<RuleReport.Stats> channelRules = RuleReport.of(results, r -> true);
         BigDecimal total = total();
         Account account = new Account(settings.accountName(), settings.capital(), total, purse(),
-                total.subtract(settings.capital()).max(BigDecimal.ZERO), settings.floor(), paused);
+                total.subtract(settings.capital()).max(BigDecimal.ZERO), settings.floor(), paused && settings.floorStops(),
+                settings.floorStops());
         List<TradeCall> newest = calls.stream().sorted(Comparator.comparing((TradeCall c) -> c.createdAt).reversed()).toList();
-        return new Snapshot(stopped, prices.simulated(), realisedToday(), remainingLossLimit().max(BigDecimal.ZERO),
+        return new Snapshot(stopped, prices.simulated(), realisedToday(),
+                settings.maxDailyLoss().signum() == 0 ? null : remainingLossLimit().max(BigDecimal.ZERO),
                 todaysAccount().filter(c -> c.status != TradeCall.Status.CANCELLED).count(), settings.maxTradesPerDay(),
                 newest, account, accountRules, byTag, channelRules);
     }

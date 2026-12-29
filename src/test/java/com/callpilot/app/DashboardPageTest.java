@@ -44,7 +44,7 @@ class DashboardPageTest {
         byTag.put(Tag.NORMAL, RuleReport.stats(ExitRule.T1, results.subList(0, 1)));
         byTag.put(Tag.RISKY, RuleReport.stats(ExitRule.T1, List.of()));
         TradingEngine.Account account = new TradingEngine.Account("SMALL", new BigDecimal("15000"), new BigDecimal("15400"),
-                new BigDecimal("15000"), new BigDecimal("400"), new BigDecimal("10500"), false);
+                new BigDecimal("15000"), new BigDecimal("400"), new BigDecimal("10500"), false, true);
         TradingEngine.Snapshot s = new TradingEngine.Snapshot(false, true, BigDecimal.ZERO, new BigDecimal("2100"), 1, 3,
                 List.of(call("INFY", false), call("TATA<b>", true)), account,
                 RuleReport.of(results, r -> !r.watchOnly()), byTag, RuleReport.of(results, r -> true));

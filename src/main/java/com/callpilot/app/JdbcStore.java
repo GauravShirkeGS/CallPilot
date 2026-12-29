@@ -60,11 +60,11 @@ public class JdbcStore implements Store, PostLog {
             jdbc.update("""
                     UPDATE trade_call SET posted_at = ?, bought_at = ?, days_to_expiry = ?, risk_to_sl = ?, reward_to_t1 = ?,
                         minutes_to_entry = ?, high_after_buy = ?, low_after_buy = ?, index_at_call = ?, index_move_15m = ?,
-                        active_at = ?, wait_at = ?, not_active_at = ?
+                        active_at = ?, wait_at = ?, not_active_at = ?, plan_qty = ?, max_buy = ?
                     WHERE id = ?""",
                     c.postedAt == null ? null : Timestamp.from(c.postedAt), c.boughtAt == null ? null : Timestamp.from(c.boughtAt),
                     c.daysToExpiry, c.riskToSl, c.rewardToT1, c.minutesToEntry, c.highAfterBuy, c.lowAfterBuy, c.indexAtCall,
-                    c.indexMove15m, ts(c.activeAt), ts(c.waitAt), ts(c.notActiveAt), c.id);
+                    c.indexMove15m, ts(c.activeAt), ts(c.waitAt), ts(c.notActiveAt), c.planQty, c.maxBuy, c.id);
             List<Object[]> rows = c.positions.stream().map(p -> new Object[] {
                     p.id, c.id, p.main, p.rule.name(), p.quantity, p.openQuantity, p.buyPrice, p.initialStop, p.stop,
                     p.target, p.trail, p.high, p.halfBooked, p.gross, p.charges, p.exitReason,
@@ -165,6 +165,20 @@ public class JdbcStore implements Store, PostLog {
                 WHERE decision IN ('REFUSED', 'WATCH ONLY') AND (posted_at AT TIME ZONE 'Asia/Kolkata')::date = ?
                 ORDER BY event_id""",
                 (rs, i) -> new com.callpilot.core.DailySummary.Skipped(rs.getString(1), rs.getString(2)), Date.valueOf(day));
+    }
+
+    /** The day the paper account's rules changed (V14), or null. */
+    public LocalDate rulesFrom() {
+        Date d = jdbc.queryForObject("SELECT rules_from FROM app_state WHERE id = 1", Date.class);
+        return d == null ? null : d.toLocalDate();
+    }
+
+    /** (trade date, result after charges) of every closed account trade, UNRELIABLE ones left out. */
+    public List<java.util.Map.Entry<LocalDate, BigDecimal>> accountResults() {
+        return jdbc.query("""
+                SELECT c.trade_date, p.gross - p.charges AS net FROM position p JOIN trade_call c ON c.id = p.call_id
+                WHERE p.is_main AND NOT c.watch_only AND NOT c.unreliable AND p.open_quantity = 0 ORDER BY c.created_at""",
+                (rs, i) -> java.util.Map.entry(rs.getDate(1).toLocalDate(), rs.getBigDecimal(2)));
     }
 
     public LocalDate summaryDay() {
@@ -395,6 +409,8 @@ public class JdbcStore implements Store, PostLog {
         c.activeAt = instant(rs.getTimestamp("active_at"));
         c.waitAt = instant(rs.getTimestamp("wait_at"));
         c.notActiveAt = instant(rs.getTimestamp("not_active_at"));
+        c.planQty = (Integer) rs.getObject("plan_qty");
+        c.maxBuy = rs.getBigDecimal("max_buy");
         if (rs.getString("instrument").equals("EQ") && rs.getString("token") != null) {
             c.stock = new Stock(c.symbol, rs.getString("exchange"), rs.getString("token"), c.symbol + "-EQ", null);
         }

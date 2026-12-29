@@ -47,7 +47,8 @@ public record CallPilotProperties(
      */
     public record Account(String name, BigDecimal capital, BigDecimal floor, Integer lotsPerTrade, Integer maxOpenTrades,
                           Integer maxTradesPerDay, BigDecimal maxRiskPerTrade, BigDecimal maxDailyLoss,
-                          List<Tag> tradeTags, Boolean tradeStocks, Boolean fullEnabled) {}
+                          List<Tag> tradeTags, Boolean tradeStocks, Boolean fullEnabled, Boolean fitLots,
+                          Boolean floorStops) {}
 
     public record Telegram(String apiUrl, String token, List<Long> allowedIds) {}
 
@@ -84,7 +85,7 @@ public record CallPilotProperties(
      * Refuses to start with full-enabled: true, because only the SMALL account exists.
      */
     Settings toSettings() {
-        Account a = account == null ? new Account(null, null, null, null, null, null, null, null, null, null, null) : account;
+        Account a = account == null ? new Account(null, null, null, null, null, null, null, null, null, null, null, null, null) : account;
         if (Boolean.TRUE.equals(a.fullEnabled())) {
             throw new IllegalStateException("callpilot.account.full-enabled is true, but the FULL account is not built. "
                     + "Set it to false: CallPilot trades the SMALL account only.");
@@ -108,6 +109,8 @@ public record CallPilotProperties(
         if (a.maxDailyLoss() != null) b.maxDailyLoss(a.maxDailyLoss());
         if (a.tradeTags() != null && !a.tradeTags().isEmpty()) b.tradeTags(EnumSet.copyOf(a.tradeTags()));
         if (a.tradeStocks() != null) b.tradeStocks(a.tradeStocks());
+        if (a.fitLots() != null) b.fitLots(a.fitLots());
+        if (a.floorStops() != null) b.floorStops(a.floorStops());
         if (entryTolerancePercent != null) b.entryTolerancePercent(entryTolerancePercent);
         if (optionEntryTolerancePercent != null) b.optionEntryTolerancePercent(optionEntryTolerancePercent);
         if (aboveMaxPercent != null) b.aboveMaxPercent(aboveMaxPercent);

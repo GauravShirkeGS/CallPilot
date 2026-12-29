@@ -142,6 +142,21 @@ class LotComparisonTest {
     }
 
     @Test
+    void fromTheRulesChangeOnlyThe1LotTradesBeforeItAreChecked() {
+        TradeCall before = call(false, "89.65", "105", "1950", at(9, 38), at(9, 45));
+        TradeCall after = call(false, "60.25", "70", "1703", at(9, 51), at(9, 58));
+        after.tradeDate = DAY.plusDays(2);
+        // From the change the account bought 2 lots: its result no longer equals column (a).
+        after.positions.set(0, Position.open(true, ExitRule.T1, 130, bd("60.25"), bd("1"), List.of(bd("1000")),
+                BigDecimal.ZERO, 65, Charges.Kind.NSE_OPTION, after.tradeDate));
+        after.main().sell(130, bd("70"), "Target 1", at(9, 58));
+        assertFalse(LotComparison.of(List.of(before, after), settings).matches());
+        LotComparison.Report r = LotComparison.of(List.of(before, after), settings, DAY.plusDays(1));
+        assertTrue(r.matches());
+        assertMoney(before.main().net(), r.realAccountResult());
+    }
+
+    @Test
     void callsThePurseOrTheRiskLimitCannotTake() {
         TradeCall costly = call(false, "300", "320", "1500", at(10, 0), at(10, 10)); // 1 lot costs 19,500
         TradeCall risky = call(false, "60", "70", "2500", at(10, 20), at(10, 30));   // 1 lot risks 2,500

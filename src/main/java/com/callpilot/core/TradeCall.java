@@ -81,6 +81,10 @@ public class TradeCall {
         return contract == null ? Charges.Kind.EQUITY : contract.chargeKind();
     }
 
+    /** The account's planned quantity (fit-lots), and the lowered highest buy price, if it was lowered. */
+    public Integer planQty;
+    public BigDecimal maxBuy;
+
     /** When the channel said "Active", "Wait for active" and "Not active" about this call, if it did. */
     public java.time.Instant activeAt;
     public java.time.Instant waitAt;

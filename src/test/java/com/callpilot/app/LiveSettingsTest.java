@@ -31,7 +31,7 @@ class LiveSettingsTest {
     }
 
     private static CallPilotProperties.Account account(Boolean fullEnabled) {
-        return new CallPilotProperties.Account(null, null, null, null, null, null, null, null, null, null, fullEnabled);
+        return new CallPilotProperties.Account(null, null, null, null, null, null, null, null, null, null, fullEnabled, null, null);
     }
 
     @Test
