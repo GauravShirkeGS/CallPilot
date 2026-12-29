@@ -60,11 +60,11 @@ public class JdbcStore implements Store, PostLog {
             jdbc.update("""
                     UPDATE trade_call SET posted_at = ?, bought_at = ?, days_to_expiry = ?, risk_to_sl = ?, reward_to_t1 = ?,
                         minutes_to_entry = ?, high_after_buy = ?, low_after_buy = ?, index_at_call = ?, index_move_15m = ?,
-                        active_at = ?, wait_at = ?, not_active_at = ?, plan_qty = ?, max_buy = ?
+                        active_at = ?, wait_at = ?, not_active_at = ?, plan_qty = ?, max_buy = ?, cross_below = ?
                     WHERE id = ?""",
                     c.postedAt == null ? null : Timestamp.from(c.postedAt), c.boughtAt == null ? null : Timestamp.from(c.boughtAt),
                     c.daysToExpiry, c.riskToSl, c.rewardToT1, c.minutesToEntry, c.highAfterBuy, c.lowAfterBuy, c.indexAtCall,
-                    c.indexMove15m, ts(c.activeAt), ts(c.waitAt), ts(c.notActiveAt), c.planQty, c.maxBuy, c.id);
+                    c.indexMove15m, ts(c.activeAt), ts(c.waitAt), ts(c.notActiveAt), c.planQty, c.maxBuy, c.crossBelow, c.id);
             List<Object[]> rows = c.positions.stream().map(p -> new Object[] {
                     p.id, c.id, p.main, p.rule.name(), p.quantity, p.openQuantity, p.buyPrice, p.initialStop, p.stop,
                     p.target, p.trail, p.high, p.halfBooked, p.gross, p.charges, p.exitReason,
@@ -411,6 +411,7 @@ public class JdbcStore implements Store, PostLog {
         c.notActiveAt = instant(rs.getTimestamp("not_active_at"));
         c.planQty = (Integer) rs.getObject("plan_qty");
         c.maxBuy = rs.getBigDecimal("max_buy");
+        c.crossBelow = rs.getBoolean("cross_below");
         if (rs.getString("instrument").equals("EQ") && rs.getString("token") != null) {
             c.stock = new Stock(c.symbol, rs.getString("exchange"), rs.getString("token"), c.symbol + "-EQ", null);
         }

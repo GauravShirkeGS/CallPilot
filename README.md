@@ -283,6 +283,18 @@ The background comparison positions are 1 lot each. The change date is saved (V1
 dashboard shows the account's results before and after it; the lot comparison's check of column (a) only covers the
 1-lot trades before it.
 
+## Background tests (1 lot, live prices, every followed call)
+
+Besides T1, STEP, PROTECT and LOCK, every followed call (account and watch-only) gets:
+- `OWN_SL_1` / `OWN_SL_1_5`: stop = buy price minus 1x / 1.5x the distance to target 1, never further away than the
+  channel's stop; sell all at target 1.
+- `PROTECT_THIRD`: a third of the way to target 1 moves the stop to the buy price; sell all at target 1.
+- `ENTRY_ACTIVE`: bought only after the channel's ACTIVE, within 30 minutes of it, at a price inside the entry.
+- `ENTRY_CROSS`: bought when the live price rises from below the entry to the entry or higher, up to the top of the
+  entry, within the call's entry time.
+Both entry tests use the channel's stop and sell all at target 1. A cancelled call stops entry tests that have not
+bought yet. None of them can be the account's rule (`EXIT` accepts only T1, STEP, PROTECT, LOCK). V15 adds the names.
+
 ## Real money rules line (display only)
 
 The dashboard replays the same finished option calls from the rules change (account and watch-only, in buy order)

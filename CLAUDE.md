@@ -35,6 +35,8 @@
   table must equal the real option result (checked, tested). Never changes a decision.
 - Call details (V12 columns on trade_call): set in `accept`/`tryFill`/`applyPrice`; index levels from `IndexWatcher` into
   `IndexHistory`, information only (never a price). NULL = unknown.
+- Background tests (V15): `ExitRule.entryTest`, `ExitRule.startStop`; `TradingEngine.entryTests` opens
+  ENTRY_ACTIVE/ENTRY_CROSS positions; `TradeCall.crossBelow` saved.
 - Real money line: `core/RealMoneyLine` (display only, from `rules_from`).
 - Paper rules (V14): `Settings.fitLots`/`floorStops`, maxDailyLoss 0 and maxTradesPerDay 0 = off (yml). Draft lowers
   the top to `TradeCall.maxBuy`; `planQty` is saved. Builder defaults stay the old rules (tests rely on them).

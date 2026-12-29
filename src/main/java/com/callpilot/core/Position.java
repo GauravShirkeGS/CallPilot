@@ -126,15 +126,22 @@ public class Position {
                     return "Target 1 reached";
                 }
             }
-            case PROTECT -> {
+            case OWN_SL_1, OWN_SL_1_5, ENTRY_ACTIVE, ENTRY_CROSS -> {
                 if (price.compareTo(t1) >= 0) {
                     sell(openQuantity, t1, "Target 1", now);
                     return "Target 1 reached";
                 }
-                BigDecimal halfway = buyPrice.add(t1.subtract(buyPrice).divide(BigDecimal.valueOf(2)));
-                if (high.compareTo(halfway) >= 0 && stop.compareTo(buyPrice) < 0) {
+            }
+            case PROTECT, PROTECT_THIRD -> {
+                if (price.compareTo(t1) >= 0) {
+                    sell(openQuantity, t1, "Target 1", now);
+                    return "Target 1 reached";
+                }
+                boolean third = rule == ExitRule.PROTECT_THIRD;
+                BigDecimal trigger = buyPrice.add(t1.subtract(buyPrice).divide(BigDecimal.valueOf(third ? 3 : 2), 2, RoundingMode.UP));
+                if (high.compareTo(trigger) >= 0 && stop.compareTo(buyPrice) < 0) {
                     raiseStop(buyPrice);
-                    return "Halfway to target 1, stop moved to the buy price";
+                    return (third ? "A third of the way" : "Halfway") + " to target 1, stop moved to the buy price";
                 }
             }
             case STEP -> {

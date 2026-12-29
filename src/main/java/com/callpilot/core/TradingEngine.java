@@ -812,11 +812,73 @@ public class TradingEngine {
                     sellOnNotActive(call, price);
                 }
             }
+            if (!mustClose && (isMarketOpen() || !settings.enforceMarketHours())) {
+                entryTests(call, price);
+            }
             release(call);
         }
         recordTape();
         calls.removeIf(c -> !c.needsPrices() && c.tradeDate.isBefore(today()));
         saveChangedPrices();
+    }
+
+    static final Duration ACTIVE_TEST_WINDOW = Duration.ofMinutes(30);
+
+    /**
+     * The entry tests (1 lot, the channel's stop, sell all at target 1, live prices only). ENTRY_ACTIVE buys only after
+     * the channel's ACTIVE, within 30 minutes of it, at a price inside the entry. ENTRY_CROSS buys when the price
+     * rises from below the entry to the entry or higher, up to the top of the entry, within the call's entry time.
+     * A cancelled call stops the tests that have not bought yet.
+     */
+    private void entryTests(TradeCall call, BigDecimal price) {
+        if (call.status == TradeCall.Status.CANCELLED || !call.tradeDate.equals(today())) {
+            return;
+        }
+        boolean changed = false;
+        if (call.status == TradeCall.Status.WAITING) {
+            // Not managed by applyPrice until the call is bought.
+            for (Position p : call.positions) {
+                if (p.rule.entryTest && p.isOpen()) {
+                    int before = p.openQuantity;
+                    BigDecimal stopBefore = p.stop;
+                    String event = p.onPrice(price, clock.instant());
+                    changed |= event != null || p.openQuantity != before || p.stop.compareTo(stopBefore) != 0;
+                }
+            }
+        }
+        Instant now = clock.instant();
+        BigDecimal[] w = entryWindow(call.isOption(), call.entry, call.entryHigh, call.entryAbove);
+        boolean belowT1 = price.compareTo(call.target) < 0 && price.compareTo(call.stopLoss) > 0;
+        if (!hasTest(call, ExitRule.ENTRY_ACTIVE) && call.activeAt != null
+                && !now.isAfter(call.activeAt.plus(ACTIVE_TEST_WINDOW)) && belowT1
+                && price.compareTo(w[0]) >= 0 && price.compareTo(w[1]) <= 0) {
+            openTest(call, ExitRule.ENTRY_ACTIVE, price);
+            changed = true;
+        }
+        if (!hasTest(call, ExitRule.ENTRY_CROSS)
+                && Duration.between(call.createdAt, now).toMinutes() < settings.entryExpiryMinutes()) {
+            if (price.compareTo(call.entry) < 0) {
+                changed |= !call.crossBelow;
+                call.crossBelow = true;
+            } else if (call.crossBelow && belowT1 && price.compareTo(w[1]) <= 0) {
+                openTest(call, ExitRule.ENTRY_CROSS, price);
+                changed = true;
+            }
+        }
+        if (changed) {
+            unsaved.remove(call);
+            store.save(call);
+        }
+    }
+
+    private static boolean hasTest(TradeCall call, ExitRule rule) {
+        return call.positions.stream().anyMatch(p -> !p.main && p.rule == rule);
+    }
+
+    private void openTest(TradeCall call, ExitRule rule, BigDecimal price) {
+        List<BigDecimal> targets = call.targets == null || call.targets.isEmpty() ? List.of(call.target) : call.targets;
+        call.positions.add(Position.open(false, rule, call.lotSize(), price, call.stopLoss, targets, call.trail,
+                call.lotSize(), call.chargeKind(), today()));
     }
 
     /** Telegram messages are only about the account's trades; watch-only calls are quiet. */
@@ -903,9 +965,14 @@ public class TradingEngine {
         List<BigDecimal> targets = call.targets == null || call.targets.isEmpty() ? List.of(call.target) : call.targets;
         call.positions.add(Position.open(true, call.rule, qty, price, call.stopLoss, targets, call.trail,
                 call.lotSize(), call.chargeKind(), day));
-        // The same trade under every exit rule, 1 lot each, to compare them on exactly the same calls.
+        // The same trade under every exit rule, 1 lot each, to compare them on exactly the same calls. The entry tests
+        // are bought by their own entry rules (entryTests).
         for (ExitRule rule : ExitRule.values()) {
-            call.positions.add(Position.open(false, rule, settings.fitLots() ? call.lotSize() : qty, price, call.stopLoss, targets, call.trail,
+            if (rule.entryTest) {
+                continue;
+            }
+            call.positions.add(Position.open(false, rule, settings.fitLots() ? call.lotSize() : qty, price,
+                    rule.startStop(price, call.stopLoss, targets.get(0)), targets, call.trail,
                     call.lotSize(), call.chargeKind(), day));
         }
         call.status = TradeCall.Status.OPEN;

@@ -81,6 +81,9 @@ public class TradeCall {
         return contract == null ? Charges.Kind.EQUITY : contract.chargeKind();
     }
 
+    /** ENTRY_CROSS: a price below the entry was seen after the post, so a rise to the entry buys. */
+    public boolean crossBelow;
+
     /** The account's planned quantity (fit-lots), and the lowered highest buy price, if it was lowered. */
     public Integer planQty;
     public BigDecimal maxBuy;
