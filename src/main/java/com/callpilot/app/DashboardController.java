@@ -33,6 +33,19 @@ public class DashboardController {
         return CheckPage.render(d, results, posts);
     }
 
+    /** REPLAY of every saved day: every rule, 1 lot, saved prices after each post only; UNKNOWN when they were not saved. */
+    @GetMapping(value = "/replay", produces = "text/html;charset=UTF-8")
+    public String replay() {
+        java.util.List<com.callpilot.core.Replay.CallReplay> all = new java.util.ArrayList<>();
+        for (java.time.LocalDate d : store.tradeDays()) {
+            for (com.callpilot.core.TradeCall c : store.callsOf(d)) {
+                all.add(com.callpilot.core.Replay.of(c, store.ticks(c.id), store.claimPosts(c.id), settings));
+            }
+        }
+        java.time.LocalDate today = java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"));
+        return ReplayPage.render(today, com.callpilot.core.Replay.table(all, today), all);
+    }
+
     @GetMapping(value = "/", produces = "text/html;charset=UTF-8")
     public String dashboard() {
         java.time.LocalDate rulesFrom = store.rulesFrom();

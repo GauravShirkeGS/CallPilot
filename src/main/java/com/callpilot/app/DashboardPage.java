@@ -55,7 +55,7 @@ public final class DashboardPage {
         StringBuilder b = new StringBuilder(16384).append(HEAD);
         Account a = s.account();
         b.append("<header><h1>CallPilot</h1><p>Paper trading").append(s.simulatedPrices() ? " with simulated prices" : " with live Angel One prices")
-                .append(" · updated ").append(TIME.format(now)).append(" · <a href=\"/check\">Channel price check</a></p></header><main>");
+                .append(" · updated ").append(TIME.format(now)).append(" · <a href=\"/check\">Channel price check</a> · <a href=\"/replay\">Replay</a></p></header><main>");
         if (!health.isEmpty()) {
             b.append("<section><h2>Health</h2><ul>");
             for (String line : health) {

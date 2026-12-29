@@ -203,6 +203,11 @@ public class JdbcStore implements Store, PostLog, com.callpilot.core.PostPrices 
                         rs.getBoolean("claim_all_targets"), rs.getBoolean("claim_sl_hit")), callId);
     }
 
+    /** Every day with a call, oldest first. */
+    public List<LocalDate> tradeDays() {
+        return jdbc.query("SELECT DISTINCT trade_date FROM trade_call ORDER BY trade_date", (rs, i) -> rs.getDate(1).toLocalDate());
+    }
+
     /** The day the paper account's rules changed (V14), or null. */
     public LocalDate rulesFrom() {
         Date d = jdbc.queryForObject("SELECT rules_from FROM app_state WHERE id = 1", Date.class);

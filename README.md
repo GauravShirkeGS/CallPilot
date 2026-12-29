@@ -283,6 +283,14 @@ The background comparison positions are 1 lot each. The change date is saved (V1
 dashboard shows the account's results before and after it; the lot comparison's check of column (a) only covers the
 1-lot trades before it.
 
+## Replay (`/replay`)
+
+Every rule (T1, STEP, PROTECT, LOCK, the background tests, and T1 with the NOT ACTIVE exit) is replayed on every
+saved day's calls with the saved live prices, 1 lot each, using only prices after each post. The buy for the exit
+rules is the first saved price inside the entry within the entry time when the tape covers the post, or else the real
+live buy when the tape starts at it. The entry tests need the prices from the post. Whatever a rule needs and was not
+saved is UNKNOWN and not counted, never estimated. Results are marked REPLAY and kept apart from the live results.
+
 ## Channel price check (`/check`)
 
 The price tape now starts at each call's post (while it waits) instead of at the buy, until square-off; a call
