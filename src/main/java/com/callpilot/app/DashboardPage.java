@@ -46,7 +46,8 @@ public final class DashboardPage {
      * The account's results before and after the rules change of rulesFrom: one (trade date, result after charges)
      * per closed account trade, UNRELIABLE ones left out.
      */
-    public record Periods(java.time.LocalDate rulesFrom, List<Map.Entry<java.time.LocalDate, java.math.BigDecimal>> results) {}
+    public record Periods(java.time.LocalDate rulesFrom, List<Map.Entry<java.time.LocalDate, java.math.BigDecimal>> results,
+                          com.callpilot.core.RealMoneyLine.Result realMoney) {}
 
     public static String render(Snapshot s, List<JdbcStore.PostRow> posts, List<JdbcStore.LoggedMessage> messages,
                                 Instant now, List<String> health, com.callpilot.core.LotComparison.Report lots,
@@ -107,6 +108,9 @@ public final class DashboardPage {
         if (lots != null) {
             lots(b, lots);
         }
+        if (periods != null && periods.realMoney() != null) {
+            realMoney(b, periods.rulesFrom(), periods.realMoney());
+        }
 
         // ---- Every post
         b.append("<section><h2>Channel posts</h2><p>What was understood, the decision and the reason, for every post. "
@@ -162,6 +166,34 @@ public final class DashboardPage {
                     .append("<td>").append(nets.size()).append("<td>").append(won).append("<td>").append(money(sum)).append("</tr>");
         }
         b.append("</table></div>");
+    }
+
+    private static void realMoney(StringBuilder b, java.time.LocalDate from, com.callpilot.core.RealMoneyLine.Result r) {
+        b.append("<section><h2>Real money rules (display only)</h2><p>The same calls from ").append(DAY.format(from))
+                .append(", from ₹15,000: 1 lot, at most ₹2,100 risk a trade, at most ₹2,100 loss a day, at most 3 trades a "
+                        + "day, 1 open trade, and a stop for good at ₹10,500. Each trade sells at the T1 test's prices. "
+                        + "No alerts are sent for this line.</p>")
+                .append("<dl><div><dt>Total</dt><dd>").append(money(r.total()))
+                .append("</dd></div><div><dt>Balance</dt><dd>").append(rupees(r.balance()))
+                .append("</dd></div><div><dt>Biggest fall</dt><dd>").append(rupees(r.biggestFall()))
+                .append("</dd></div><div><dt>Trades</dt><dd>").append(r.trades())
+                .append("</dd></div><div><dt>Would have stopped</dt><dd>")
+                .append(r.stoppedOn() == null ? "not stopped" : DAY.format(r.stoppedOn())).append("</dd></div></dl>");
+        if (r.unreliableLeftOut() > 0) {
+            b.append("<p>").append(r.unreliableLeftOut()).append(" UNRELIABLE trade(s) left out.</p>");
+        }
+        if (r.rows().isEmpty()) {
+            b.append("<p>No finished calls since the rules change yet.</p>");
+        } else {
+            b.append("<div class=scroll><table><tr><th>Call<th>Taken<th>Result after charges / why not</tr>");
+            for (com.callpilot.core.RealMoneyLine.Row row : r.rows()) {
+                b.append("<tr><td>").append(esc(row.call().name())).append(" (").append(row.call().tradeDate).append(")<td>")
+                        .append(row.taken() ? "yes" : "no").append("<td>")
+                        .append(row.taken() ? money(row.net()) : esc(row.why())).append("</tr>");
+            }
+            b.append("</table></div>");
+        }
+        b.append("</section>");
     }
 
     private static void lots(StringBuilder b, com.callpilot.core.LotComparison.Report r) {

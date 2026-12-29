@@ -283,6 +283,14 @@ The background comparison positions are 1 lot each. The change date is saved (V1
 dashboard shows the account's results before and after it; the lot comparison's check of column (a) only covers the
 1-lot trades before it.
 
+## Real money rules line (display only)
+
+The dashboard replays the same finished option calls from the rules change (account and watch-only, in buy order)
+from 15,000 with the rules meant for real money: 1 lot, at most 2,100 risk a trade (from the top of the whole entry),
+at most 2,100 loss a day, at most 3 trades a day, 1 open trade, and a stop for good at 10,500. Each trade sells at the
+main rule's 1-lot background prices. It shows the total, balance, biggest fall, the date it would have stopped, and
+why each skipped call was skipped. No Telegram alerts are sent for it. UNRELIABLE trades are left out.
+
 ## Channel status updates: Active, Wait for active, Not active
 
 These are three different updates (V13 corrected old posts saved as "active"). Each is linked to the call it replies

@@ -22,9 +22,11 @@ public class DashboardController {
     @GetMapping(value = "/", produces = "text/html;charset=UTF-8")
     public String dashboard() {
         java.time.LocalDate rulesFrom = store.rulesFrom();
+        java.util.List<com.callpilot.core.TradeCall> finished = store.finishedOptionCalls();
         return DashboardPage.render(engine.snapshot(), store.latestPosts(30), store.latestMessages(), Instant.now(), health.lines(),
-                com.callpilot.core.LotComparison.of(store.finishedOptionCalls(), settings, rulesFrom),
+                com.callpilot.core.LotComparison.of(finished, settings, rulesFrom),
                 store.claimsOf(java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))),
-                new DashboardPage.Periods(rulesFrom, store.accountResults()));
+                new DashboardPage.Periods(rulesFrom, store.accountResults(),
+                        rulesFrom == null ? null : com.callpilot.core.RealMoneyLine.of(finished, settings, rulesFrom)));
     }
 }
