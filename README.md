@@ -283,6 +283,20 @@ The background comparison positions are 1 lot each. The change date is saved (V1
 dashboard shows the account's results before and after it; the lot comparison's check of column (a) only covers the
 1-lot trades before it.
 
+## Split calls
+
+Some calls come in three posts within seconds: "📊BANKNIFTY 62800 PUT BUY ABOVE ₹130-140+", then "TGT 150/170/200++"
+(or "🎯 115/125/140++"), then "SL 110" (or "💀 90"). CALL is CE and PUT is PE; "₹130-140+" is the range 130 to 140 and
+"₹560+" means 560 ++. The header waits (saved as WAITING FOR PARTS) and nothing is bought until both the targets and the
+stop loss are known; then the joined call is read and checked like any other call, with the freshness check counted
+from the header's time. A shorthand range "140-45" means 140 to 145 only if the stop loss is below 140 and target 1 above
+145. RISKY or BTST in any part applies to the joined call. Refused: another call or an update (not chatter) before it is
+complete, a second target or stop loss post, an edited part, unclear words, or the parts not all within 60 seconds of
+the header; and after a restart while waiting. The parts are saved as PART, linked to the header (V17).
+
+"SL UPDATE 80" is saved as an update linked to its call and recorded on it, but never followed (a post never moves a
+stop loss). The replay row "T1 + SL UPDATE (what if)" shows what following it would have done.
+
 ## Replay (`/replay`)
 
 Every rule (T1, STEP, PROTECT, LOCK, the background tests, and T1 with the NOT ACTIVE exit) is replayed on every

@@ -81,6 +81,10 @@ public class TradeCall {
         return contract == null ? Charges.Kind.EQUITY : contract.chargeKind();
     }
 
+    /** The channel's latest "SL UPDATE", recorded and never followed. */
+    public BigDecimal slUpdateTo;
+    public java.time.Instant slUpdateAt;
+
     /** ENTRY_CROSS: a price below the entry was seen after the post, so a rise to the entry buys. */
     public boolean crossBelow;
 

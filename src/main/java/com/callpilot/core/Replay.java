@@ -22,6 +22,8 @@ import java.util.Map;
 public final class Replay {
     /** The account's handling now: T1, and NOT ACTIVE cancels a call not bought yet or sells at the live price. */
     public static final String T1_NOT_ACTIVE = "T1 + NOT ACTIVE exit";
+    /** What following the channel's "SL UPDATE" would have done (it is never followed). */
+    public static final String T1_SL_UPDATE = "T1 + SL UPDATE (what if)";
 
     public enum Kind { BOUGHT, NOT_BOUGHT, UNKNOWN }
 
@@ -40,6 +42,7 @@ public final class Replay {
     public static List<String> rules() {
         List<String> names = new ArrayList<>(Arrays.stream(ExitRule.values()).map(Enum::name).toList());
         names.add(T1_NOT_ACTIVE);
+        names.add(T1_SL_UPDATE);
         return names;
     }
 
@@ -104,6 +107,15 @@ public final class Replay {
         } else {
             out.add(run(c, ExitRule.T1, T1_NOT_ACTIVE, after, buy, notActiveAt, targets));
         }
+        if (c.slUpdateTo == null) {
+            out.add(new Outcome(T1_SL_UPDATE, Kind.NOT_BOUGHT, BigDecimal.ZERO, "no SL UPDATE recorded"));
+        } else if (unknown != null) {
+            out.add(new Outcome(T1_SL_UPDATE, Kind.UNKNOWN, null, unknown));
+        } else if (buy == null) {
+            out.add(new Outcome(T1_SL_UPDATE, Kind.NOT_BOUGHT, BigDecimal.ZERO, "the price never came into the entry"));
+        } else {
+            out.add(slUpdate(c, after, buy, targets));
+        }
         return new CallReplay(c, out);
     }
 
@@ -133,6 +145,29 @@ public final class Replay {
         }
         return new Outcome(row, Kind.BOUGHT, p.net(),
                 "bought " + TradingEngine.rupees(b.price()) + ", sold " + TradingEngine.rupees(p.lastSellPrice) + " (" + p.exitReason + ")");
+    }
+
+    /** T1 with its stop set to the SL UPDATE from the time it was posted, even if further away (what following it does). */
+    private static Outcome slUpdate(TradeCall c, List<ClaimCheck.Tick> tape, int from, List<BigDecimal> targets) {
+        ClaimCheck.Tick b = tape.get(from);
+        Position p = Position.open(false, ExitRule.T1, c.lotSize(), b.price(), c.stopLoss, targets, BigDecimal.ZERO,
+                c.lotSize(), c.chargeKind(), c.tradeDate);
+        boolean moved = false;
+        for (int i = from + 1; i < tape.size() && p.isOpen(); i++) {
+            ClaimCheck.Tick t = tape.get(i);
+            if (!moved && !t.at().isBefore(c.slUpdateAt)) {
+                p.stop = c.slUpdateTo;
+                moved = true;
+            }
+            p.onPrice(t.price(), t.at());
+        }
+        if (p.isOpen()) {
+            ClaimCheck.Tick end = tape.get(tape.size() - 1);
+            p.sell(p.openQuantity, end.price(), "Last saved price (square-off)", end.at());
+        }
+        return new Outcome(T1_SL_UPDATE, Kind.BOUGHT, p.net(), "bought " + TradingEngine.rupees(b.price()) + ", sold "
+                + TradingEngine.rupees(p.lastSellPrice) + " (" + p.exitReason + "); stop moved to "
+                + TradingEngine.rupees(c.slUpdateTo) + (c.slUpdateTo.compareTo(c.stopLoss) < 0 ? ", further away" : ""));
     }
 
     /** The current price when ACTIVE was posted (the last saved one), then later ones, for 30 minutes. */

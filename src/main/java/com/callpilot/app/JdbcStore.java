@@ -60,11 +60,11 @@ public class JdbcStore implements Store, PostLog, com.callpilot.core.PostPrices 
             jdbc.update("""
                     UPDATE trade_call SET posted_at = ?, bought_at = ?, days_to_expiry = ?, risk_to_sl = ?, reward_to_t1 = ?,
                         minutes_to_entry = ?, high_after_buy = ?, low_after_buy = ?, index_at_call = ?, index_move_15m = ?,
-                        active_at = ?, wait_at = ?, not_active_at = ?, plan_qty = ?, max_buy = ?, cross_below = ?
+                        active_at = ?, wait_at = ?, not_active_at = ?, plan_qty = ?, max_buy = ?, cross_below = ?, sl_update_to = ?, sl_update_at = ?
                     WHERE id = ?""",
                     c.postedAt == null ? null : Timestamp.from(c.postedAt), c.boughtAt == null ? null : Timestamp.from(c.boughtAt),
                     c.daysToExpiry, c.riskToSl, c.rewardToT1, c.minutesToEntry, c.highAfterBuy, c.lowAfterBuy, c.indexAtCall,
-                    c.indexMove15m, ts(c.activeAt), ts(c.waitAt), ts(c.notActiveAt), c.planQty, c.maxBuy, c.crossBelow, c.id);
+                    c.indexMove15m, ts(c.activeAt), ts(c.waitAt), ts(c.notActiveAt), c.planQty, c.maxBuy, c.crossBelow, c.slUpdateTo, ts(c.slUpdateAt), c.id);
             List<Object[]> rows = c.positions.stream().map(p -> new Object[] {
                     p.id, c.id, p.main, p.rule.name(), p.quantity, p.openQuantity, p.buyPrice, p.initialStop, p.stop,
                     p.target, p.trail, p.high, p.halfBooked, p.gross, p.charges, p.exitReason,
@@ -383,6 +383,21 @@ public class JdbcStore implements Store, PostLog, com.callpilot.core.PostPrices 
     }
 
     @Override
+    public void finish(long eventId, String kind, Tag tag, String understood, String decision, String reason, UUID callId) {
+        jdbc.update("""
+                UPDATE channel_post_result SET kind = ?, tag = ?, understood = ?, decision = ?, reason = ?, call_id = ?
+                WHERE event_id = ?""", kind, tag == null ? null : tag.name(), understood, decision, reason, callId, eventId);
+    }
+
+    /** Split calls still waiting for their parts when the app stopped: refused, nothing was bought. */
+    public int refuseUnfinishedSplits() {
+        return jdbc.update("""
+                UPDATE channel_post_result SET kind = 'REFUSED', decision = 'REFUSED',
+                    reason = 'split call: the app restarted before its target and stop loss were both known'
+                WHERE decision = 'WAITING FOR PARTS'""");
+    }
+
+    @Override
     public Optional<UUID> callOf(long eventId) {
         return jdbc.query("SELECT call_id FROM channel_post_result WHERE event_id = ? AND call_id IS NOT NULL",
                 (rs, i) -> rs.getObject(1, UUID.class), eventId).stream().findFirst();
@@ -453,6 +468,8 @@ public class JdbcStore implements Store, PostLog, com.callpilot.core.PostPrices 
         c.planQty = (Integer) rs.getObject("plan_qty");
         c.maxBuy = rs.getBigDecimal("max_buy");
         c.crossBelow = rs.getBoolean("cross_below");
+        c.slUpdateTo = rs.getBigDecimal("sl_update_to");
+        c.slUpdateAt = instant(rs.getTimestamp("sl_update_at"));
         if (rs.getString("instrument").equals("EQ") && rs.getString("token") != null) {
             c.stock = new Stock(c.symbol, rs.getString("exchange"), rs.getString("token"), c.symbol + "-EQ", null);
         }

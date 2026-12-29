@@ -15,6 +15,7 @@ public class ChannelWatcher {
     public ChannelWatcher(JdbcStore store, TradingEngine engine, TelegramBot bot) {
         this.store = store;
         this.handler = new ChannelHandler(engine, bot, store);
+        store.refuseUnfinishedSplits();
     }
 
     @Scheduled(fixedDelay = 200)
@@ -24,5 +25,6 @@ public class ChannelWatcher {
             store.markChannelPost(p.eventId());
             handler.onPost(p);
         }
+        handler.expire(java.time.Instant.now());
     }
 }

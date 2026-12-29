@@ -164,6 +164,25 @@ public class TradingEngine {
         }
     }
 
+    /**
+     * Records the channel's "SL UPDATE" on the call. It is never followed: a post never moves a stop loss, and never
+     * further away. The replay shows what following it would have done.
+     */
+    public synchronized String noteSlUpdate(UUID callId, BigDecimal to, Instant at) {
+        TradeCall call = calls.stream().filter(c -> c.id.equals(callId)).findFirst().orElse(null);
+        if (call == null) {
+            return "SL UPDATE saved; the call is no longer followed, so nothing was recorded on it";
+        }
+        call.slUpdateTo = to;
+        call.slUpdateAt = at != null ? at : clock.instant();
+        store.save(call);
+        Position m = call.main();
+        BigDecimal current = m != null && m.isOpen() ? m.stop : call.stopLoss;
+        int c = to.compareTo(current);
+        return "SL UPDATE to " + rupees(to) + " recorded, not followed (" + (c < 0 ? "further away than" : c > 0 ? "closer than"
+                : "the same as") + " the stop " + rupees(current) + ")";
+    }
+
     /** Sells the main trade after NOT ACTIVE. The comparison positions carry on. */
     private void sellOnNotActive(TradeCall call, BigDecimal price) {
         Position m = call.main();

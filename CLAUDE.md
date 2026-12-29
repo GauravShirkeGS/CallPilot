@@ -35,6 +35,8 @@
   table must equal the real option result (checked, tested). Never changes a decision.
 - Call details (V12 columns on trade_call): set in `accept`/`tryFill`/`applyPrice`; index levels from `IndexWatcher` into
   `IndexHistory`, information only (never a price). NULL = unknown.
+- Split calls (V17): `core/SplitCall` (header/part/join), pending state in `ChannelHandler` (`expire` called by
+  ChannelWatcher), `PostLog.finish`; `TradingEngine.noteSlUpdate` records SL UPDATE, never follows it.
 - Replay: `core/Replay`, page `/replay` (ReplayPage); no database changes.
 - Channel price check (V16): `core/ClaimCheck`, `PostPrices` (JdbcStore), `TradingEngine.notePost`; tape from the
   post (`taping`). Page `/check` (CheckPage).

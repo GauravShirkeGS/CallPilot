@@ -86,6 +86,15 @@ class ReplayTest {
     }
 
     @Test
+    void slUpdateWhatIfFollowsItFromItsTime() {
+        TradeCall c = ce();
+        c.slUpdateTo = bd("50");
+        c.slUpdateAt = at(10, 2, 30);
+        Replay.Outcome o = byRule(Replay.of(c, CE_TAPE, List.of(), settings)).get(Replay.T1_SL_UPDATE);
+        assertTrue(o.detail().startsWith("bought ₹56.10, sold ₹47.00 (Raised stop); stop moved to ₹50.00"), o.detail());
+    }
+
+    @Test
     void entryTestsBuyFromTheirOwnEntries() {
         List<ClaimCheck.Tick> tape = List.of(t(10, 0, 55, "56.10"), t(10, 1, 0, "54"), t(10, 2, 0, "55.50"),
                 t(10, 4, 0, "56"), t(10, 9, 0, "65"));
@@ -116,7 +125,8 @@ class ReplayTest {
     void withoutSavedPricesEverythingIsUnknownAndNotCounted() {
         TradeCall old = call("60", null, true, "45", at(9, 50, 43), "70", "85", "100");
         Replay.CallReplay r = Replay.of(old, List.of(), List.of(), settings);
-        assertTrue(r.outcomes().stream().allMatch(x -> x.kind() == Replay.Kind.UNKNOWN));
+        assertTrue(r.outcomes().stream().filter(x -> !x.rule().equals(Replay.T1_SL_UPDATE))
+                .allMatch(x -> x.kind() == Replay.Kind.UNKNOWN));
         Replay.CallReplay ce = Replay.of(ce(), CE_TAPE, List.of(), settings);
         List<Replay.Line> table = Replay.table(List.of(r, ce), DAY);
         Replay.Line t1 = table.get(0);

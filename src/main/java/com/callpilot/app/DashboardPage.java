@@ -328,6 +328,9 @@ public final class DashboardPage {
         if (c.highAfterBuy != null) {
             parts.add("high " + rupees(c.highAfterBuy) + ", low " + rupees(c.lowAfterBuy));
         }
+        if (c.slUpdateTo != null) {
+            parts.add("SL UPDATE to " + rupees(c.slUpdateTo) + " at " + TIME.format(c.slUpdateAt) + " (not followed)");
+        }
         if (c.activeAt != null) {
             parts.add("ACTIVE at " + TIME.format(c.activeAt));
         }

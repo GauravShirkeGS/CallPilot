@@ -30,6 +30,9 @@ public interface PostLog {
      */
     List<Long> callEvents(long channelId, Instant from, Instant upTo);
 
+    /** Sets the final decision of a post saved earlier (a split call's header, once it is joined or refused). */
+    default void finish(long eventId, String kind, Tag tag, String understood, String decision, String reason, UUID callId) {}
+
     /** The call that a call post (by its event id) created, if it created one. */
     default Optional<UUID> callOf(long eventId) {
         return Optional.empty();

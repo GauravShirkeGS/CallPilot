@@ -35,7 +35,7 @@ class ChannelHandlerTest {
     private long nextEvent = 1;
 
     /** Saves entries in memory and answers the lookups like the database does. */
-    static final class MemoryLog implements PostLog {
+    static class MemoryLog implements PostLog {
         final List<Entry> entries = new ArrayList<>();
 
         public void save(Entry e) {
