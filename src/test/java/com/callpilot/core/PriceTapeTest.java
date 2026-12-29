@@ -98,14 +98,20 @@ class PriceTapeTest {
     }
 
     @Test
-    void watchOnlyCallsAreRecordedTooButCallsNeverBoughtAreNot() {
+    void watchOnlyCallsAreRecordedTooAndWaitingCallsFromTheirPost() {
         market.put("S82500", new BigDecimal("126"));
         post(ChannelFormatsTest.POST_2 + "\nBTST");
         assertTrue(store.saved.get(0).watchOnly);
-        market.put("S82700", new BigDecimal("150")); // below the entry window: never bought
+        market.put("S82700", new BigDecimal("150")); // below the entry window: waiting, recorded from the post
         post(ChannelFormatsTest.POST_1);
         engine.onPrices();
-        assertEquals(List.of("S82500 126 10:00"), tape);
+        assertEquals(List.of("S82500 126 10:00", "S82700 150 10:00"), tape);
+        // Cancelled before it was bought (stop loss): no longer recorded.
+        market.put("S82700", new BigDecimal("99"));
+        engine.onPrices();
+        market.put("S82700", new BigDecimal("120"));
+        engine.onPrices();
+        assertEquals(List.of("S82500 126 10:00", "S82700 150 10:00"), tape);
     }
 
     @Test

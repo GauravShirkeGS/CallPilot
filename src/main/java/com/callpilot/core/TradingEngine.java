@@ -202,13 +202,55 @@ public class TradingEngine {
         }
     }
 
+    // ---- Our price at each channel post about a call, and one minute later --------------------
+
+    static final Duration POST_CHECK_AFTER = Duration.ofMinutes(1);
+    private PostPrices postPrices = PostPrices.NONE;
+    private final List<PostPrices.Check> postChecks = new ArrayList<>();
+
+    public synchronized void setPostPrices(PostPrices postPrices) {
+        this.postPrices = postPrices;
+    }
+
+    /**
+     * Notes our live price now for a channel post about a call, and keeps the call's prices coming so the price one
+     * minute later can be saved too (unknown when there is none).
+     */
+    public synchronized void notePost(long eventId, UUID callId, String post, Instant postedAt) {
+        TradeCall call = calls.stream().filter(c -> c.id.equals(callId)).findFirst().orElse(null);
+        if (call == null || postPrices == PostPrices.NONE) {
+            return;
+        }
+        Instant at = postedAt != null ? postedAt : clock.instant();
+        BigDecimal now = prices.exitPrice(call.symbol).orElse(null);
+        prices.watch(call.instrument(), call.entry);
+        postChecks.add(new PostPrices.Check(eventId, callId, call.symbol, post, at, now, null, null));
+    }
+
+    private void finishPostChecks() {
+        Instant now = clock.instant();
+        for (PostPrices.Check c : List.copyOf(postChecks)) {
+            if (now.isBefore(c.postedAt().plus(POST_CHECK_AFTER))) {
+                continue;
+            }
+            postChecks.remove(c);
+            postPrices.save(new PostPrices.Check(c.eventId(), c.callId(), c.symbol(), c.post(), c.postedAt(), c.atPost(), now,
+                    prices.exitPrice(c.symbol()).orElse(null)));
+            calls.stream().filter(x -> x.id.equals(c.callId())).findFirst().ifPresent(this::release);
+        }
+    }
+
     public synchronized void setTape(PriceTape tape) {
         this.tape = tape == null ? PriceTape.NONE : tape;
     }
 
-    /** A call bought today keeps its price recorded until square-off, even after every position has closed. */
+    /**
+     * A call keeps its price recorded from its post (while it waits) until square-off, even after every position has
+     * closed. A call cancelled before it was bought stops.
+     */
     private boolean taping(TradeCall call) {
-        return tape != PriceTape.NONE && call.tradeDate.equals(today()) && !call.positions.isEmpty()
+        return tape != PriceTape.NONE && call.tradeDate.equals(today())
+                && (!call.positions.isEmpty() || call.status == TradeCall.Status.WAITING)
                 && !tapeEnded.contains(call.id) && now().toLocalTime().isBefore(settings.squareOff());
     }
 
@@ -227,11 +269,12 @@ public class TradingEngine {
         }
         LocalDate today = today();
         for (TradeCall call : List.copyOf(calls)) {
-            if (!call.tradeDate.equals(today) || call.positions.isEmpty() || tapeEnded.contains(call.id)) {
+            boolean waiting = call.status == TradeCall.Status.WAITING;
+            if (!call.tradeDate.equals(today) || (call.positions.isEmpty() && !waiting) || tapeEnded.contains(call.id)) {
                 continue;
             }
             boolean last = !taping(call);
-            prices.exitPrice(call.symbol).ifPresent(price -> tapeRecord(call, price));
+            (waiting ? prices.entryPrice(call.symbol) : prices.exitPrice(call.symbol)).ifPresent(price -> tapeRecord(call, price));
             if (last) {
                 // The square-off price is the last one; after that the symbol is no longer needed for the tape.
                 tapeEnded.add(call.id);
@@ -818,6 +861,7 @@ public class TradingEngine {
             release(call);
         }
         recordTape();
+        finishPostChecks();
         calls.removeIf(c -> !c.needsPrices() && c.tradeDate.isBefore(today()));
         saveChangedPrices();
     }
@@ -1122,7 +1166,8 @@ public class TradingEngine {
     }
 
     private void release(TradeCall call) {
-        if (calls.stream().noneMatch(c -> c.symbol.equals(call.symbol) && (c.needsPrices() || taping(c)))) {
+        if (calls.stream().noneMatch(c -> c.symbol.equals(call.symbol) && (c.needsPrices() || taping(c)))
+                && postChecks.stream().noneMatch(c -> c.symbol().equals(call.symbol))) {
             prices.unwatch(call.symbol);
         }
     }

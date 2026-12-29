@@ -283,6 +283,15 @@ The background comparison positions are 1 lot each. The change date is saved (V1
 dashboard shows the account's results before and after it; the lot comparison's check of column (a) only covers the
 1-lot trades before it.
 
+## Channel price check (`/check`)
+
+The price tape now starts at each call's post (while it waits) instead of at the buy, until square-off; a call
+cancelled before it was bought stops. Our live price at every channel post about a call (the call, ACTIVE, targets,
+prices, "SL hit", ...) and one minute later is saved in `post_price` (V16; NULL = no price, unknown). The page
+`/check?day=YYYY-MM-DD` shows for each call whether the entry price was available after the post, our price at each
+post and a minute later, and whether each claim was possible: YES, NO, or UNKNOWN when the saved prices do not cover
+the time from the post (never an estimate). Only prices after the post are used.
+
 ## Background tests (1 lot, live prices, every followed call)
 
 Besides T1, STEP, PROTECT and LOCK, every followed call (account and watch-only) gets:

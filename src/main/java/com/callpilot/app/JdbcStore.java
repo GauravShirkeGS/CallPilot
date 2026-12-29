@@ -26,7 +26,7 @@ import java.util.stream.Collectors;
 import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.transaction.support.TransactionTemplate;
 
-public class JdbcStore implements Store, PostLog {
+public class JdbcStore implements Store, PostLog, com.callpilot.core.PostPrices {
     private final JdbcTemplate jdbc;
     private final TransactionTemplate tx;
 
@@ -165,6 +165,42 @@ public class JdbcStore implements Store, PostLog {
                 WHERE decision IN ('REFUSED', 'WATCH ONLY') AND (posted_at AT TIME ZONE 'Asia/Kolkata')::date = ?
                 ORDER BY event_id""",
                 (rs, i) -> new com.callpilot.core.DailySummary.Skipped(rs.getString(1), rs.getString(2)), Date.valueOf(day));
+    }
+
+    @Override
+    public void save(com.callpilot.core.PostPrices.Check c) {
+        jdbc.update("""
+                INSERT INTO post_price (event_id, call_id, symbol, post, posted_at, price_at_post, later_at, price_later)
+                VALUES (?, ?, ?, ?, ?, ?, ?, ?) ON CONFLICT (event_id) DO NOTHING""",
+                c.eventId(), c.callId(), c.symbol(), c.post(), ts(c.postedAt()), c.atPost(), ts(c.laterAt()), c.later());
+    }
+
+    /** Our prices at the channel's posts about these calls, oldest first. */
+    public List<com.callpilot.core.PostPrices.Check> postPrices(UUID callId) {
+        return jdbc.query("SELECT * FROM post_price WHERE call_id = ? ORDER BY posted_at, event_id",
+                (rs, i) -> new com.callpilot.core.PostPrices.Check(rs.getLong("event_id"), rs.getObject("call_id", UUID.class),
+                        rs.getString("symbol"), rs.getString("post"), instant(rs.getTimestamp("posted_at")),
+                        rs.getBigDecimal("price_at_post"), instant(rs.getTimestamp("later_at")), rs.getBigDecimal("price_later")),
+                callId);
+    }
+
+    /** The call's saved live prices (the tape), oldest first. */
+    public List<com.callpilot.core.ClaimCheck.Tick> ticks(UUID callId) {
+        return jdbc.query("SELECT at, price FROM price_tick WHERE call_id = ? ORDER BY at, id",
+                (rs, i) -> new com.callpilot.core.ClaimCheck.Tick(rs.getTimestamp(1).toInstant(), rs.getBigDecimal(2)), callId);
+    }
+
+    /** The channel's updates linked to this call's post, oldest first. */
+    public List<com.callpilot.core.ClaimCheck.Post> claimPosts(UUID callId) {
+        return jdbc.query("""
+                SELECT u.posted_at, u.understood, u.claim_price, u.claim_from, u.claim_to, u.claim_targets_done,
+                       u.claim_all_targets, u.claim_sl_hit
+                FROM channel_post_result c JOIN channel_post_result u ON u.linked_event_id = c.event_id
+                WHERE c.call_id = ? AND u.kind = 'UPDATE' ORDER BY u.posted_at, u.event_id""",
+                (rs, i) -> new com.callpilot.core.ClaimCheck.Post(rs.getTimestamp("posted_at").toInstant(),
+                        rs.getString("understood"), rs.getBigDecimal("claim_price"), rs.getBigDecimal("claim_from"),
+                        rs.getBigDecimal("claim_to"), (Integer) rs.getObject("claim_targets_done", Integer.class),
+                        rs.getBoolean("claim_all_targets"), rs.getBoolean("claim_sl_hit")), callId);
     }
 
     /** The day the paper account's rules changed (V14), or null. */

@@ -19,6 +19,20 @@ public class DashboardController {
         this.settings = p.toSettings();
     }
 
+    /** For each call of the day (default today): was the entry available after the post, were the claims possible. */
+    @GetMapping(value = "/check", produces = "text/html;charset=UTF-8")
+    public String check(@org.springframework.web.bind.annotation.RequestParam(required = false) String day) {
+        java.time.LocalDate d = day == null || day.isBlank() ? java.time.LocalDate.now(java.time.ZoneId.of("Asia/Kolkata"))
+                : java.time.LocalDate.parse(day);
+        java.util.List<com.callpilot.core.ClaimCheck.Result> results = new java.util.ArrayList<>();
+        java.util.Map<java.util.UUID, java.util.List<com.callpilot.core.PostPrices.Check>> posts = new java.util.HashMap<>();
+        for (com.callpilot.core.TradeCall c : store.callsOf(d)) {
+            results.add(com.callpilot.core.ClaimCheck.of(c, store.ticks(c.id), store.claimPosts(c.id), settings));
+            posts.put(c.id, store.postPrices(c.id));
+        }
+        return CheckPage.render(d, results, posts);
+    }
+
     @GetMapping(value = "/", produces = "text/html;charset=UTF-8")
     public String dashboard() {
         java.time.LocalDate rulesFrom = store.rulesFrom();

@@ -152,6 +152,25 @@ class StatusUpdateTest {
     }
 
     @Test
+    void ourPriceAtEachPostAndOneMinuteLaterIsSaved() {
+        List<PostPrices.Check> saved = new ArrayList<>();
+        engine.setPostPrices(saved::add);
+        market.put("S82700", bd("158"));
+        long callPost = post(ChannelFormatsTest.POST_1, null); // waits: 158 is below the entry
+        post("Active 👍", callPost);
+        now = now.plusSeconds(30);
+        price("S82700", "159");
+        assertTrue(saved.isEmpty());
+        now = now.plusSeconds(31);
+        price("S82700", "161");
+        assertEquals(2, saved.size());
+        assertEquals("call", saved.get(0).post());
+        assertEquals("active", saved.get(1).post());
+        assertEquals(0, bd("158").compareTo(saved.get(0).atPost()));
+        assertEquals(0, bd("161").compareTo(saved.get(0).later()));
+    }
+
+    @Test
     void target1BeforeTheBuyCancelsTheCall() {
         post(ChannelFormatsTest.POST_1, null); // targets 180 / 200
         price("S82700", "181");

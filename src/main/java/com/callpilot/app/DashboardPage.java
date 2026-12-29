@@ -55,7 +55,7 @@ public final class DashboardPage {
         StringBuilder b = new StringBuilder(16384).append(HEAD);
         Account a = s.account();
         b.append("<header><h1>CallPilot</h1><p>Paper trading").append(s.simulatedPrices() ? " with simulated prices" : " with live Angel One prices")
-                .append(" · updated ").append(TIME.format(now)).append("</p></header><main>");
+                .append(" · updated ").append(TIME.format(now)).append(" · <a href=\"/check\">Channel price check</a></p></header><main>");
         if (!health.isEmpty()) {
             b.append("<section><h2>Health</h2><ul>");
             for (String line : health) {
@@ -367,7 +367,7 @@ public final class DashboardPage {
         return s == null ? "" : s.replace("&", "&amp;").replace("<", "&lt;").replace(">", "&gt;").replace("\"", "&quot;");
     }
 
-    private static final String HEAD = """
+    static final String HEAD = """
             <!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width">
             <meta http-equiv="refresh" content="3"><title>CallPilot</title><style>
             :root{color-scheme:light dark;--bg:#f5f7f8;--card:#fff;--ink:#17242b;--soft:#56666f;--line:#dbe2e5;--up:#0b7a4b;--down:#b3261e}

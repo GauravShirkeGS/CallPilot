@@ -91,6 +91,7 @@ public class AppConfig {
                          AngelContractBook contracts, JdbcPriceTape tape, com.callpilot.core.IndexHistory indexes) {
         TradingEngine engine = new TradingEngine(p.toSettings(), feed, store, bot, Clock.system(IST), contracts);
         engine.setIndexHistory(indexes);
+        engine.setPostPrices(store);
         engine.setTape(tape); // before start, so a restart keeps watching today's bought calls for the tape
         engine.start();
         if (feed instanceof AngelOnePriceFeed live) {

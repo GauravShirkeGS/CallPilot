@@ -51,12 +51,14 @@ public class ChannelHandler {
             Plan.log("channel post", text, "Status update from the channel (" + u.claim().summary() + "): " + done + ".");
             log.save(new PostLog.Entry(post, "UPDATE", null, u.claim().summary(), "STATUS UPDATE", done, null, link[0],
                     u.claim()));
+            notePost(post, link[0], u.claim().summary());
         } else if (result instanceof Result.Update u) {
             Long call = PostLog.link(post, log);
             Plan.log("channel post", text, "Update from the channel (" + u.claim().summary() + "). Saved as its claim"
                     + (call == null ? " without a call (not clear which)" : " for its call") + ". Never traded.");
             log.save(new PostLog.Entry(post, "UPDATE", null, u.claim().summary(), "SAVED AS CLAIM",
                     call == null ? "not clear which call it is about" : "never traded", null, call, u.claim()));
+            notePost(post, call, u.claim().summary());
         } else if (result instanceof Result.Refused r) {
             Plan.log("channel post", text, "Looks like a call but is not clear enough: " + r.why() + ". Nothing will be done.");
             notifier.send("Channel post not traded: " + r.why() + ".\n\n" + text, null);
@@ -70,6 +72,7 @@ public class ChannelHandler {
                 notifier.send("Channel call " + buy.symbol() + ": " + a.message(), null);
                 log.save(new PostLog.Entry(post, "CALL", buy.tag(), understood, a.watchOnly() ? "WATCH ONLY" : "ACCEPTED",
                         a.message(), a.callId(), null, null));
+                engine.notePost(post.eventId(), a.callId(), "call", post.postedAt());
             } catch (CallPilotException e) {
                 notifier.send("Channel post not used: " + e.getMessage() + "\n\n" + text, null);
                 log.save(new PostLog.Entry(post, "CALL", buy.tag(), understood, "REFUSED", e.getMessage(), null, null, null));
@@ -110,6 +113,13 @@ public class ChannelHandler {
             link[0] = last;
         }
         return engine.onChannelStatus(target, what, post.postedAt());
+    }
+
+    /** Our price at an update about a call (by its call post's event), and one minute later. */
+    private void notePost(ChannelPost post, Long callEvent, String what) {
+        if (callEvent != null) {
+            log.callOf(callEvent).ifPresent(id -> engine.notePost(post.eventId(), id, what, post.postedAt()));
+        }
     }
 
     private static String understood(Result result) {
