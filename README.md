@@ -332,7 +332,7 @@ target, sell there). The stop never moves down. Before target 1, at or below the
 below; always at the live price. "Not active" and the 15:10 close work as before.
 
 SAFE_LOCK runs in the background on every followed call. The account switches to it only from
-`app_state.safe_lock_from` (V20), which stays empty until the owner approves the replay; then T1 runs in the background,
+`app_state.safe_lock_from` (V20), set to 31 Dec 2026 by V21 after the owner approved the replay. From then T1 runs in the background,
 lots are still worked out from the channel's stop, bot messages show our stop, the channel's stop and all targets, with
 a message each time the stop moves, and the dashboard shows results before and after the date.
 
