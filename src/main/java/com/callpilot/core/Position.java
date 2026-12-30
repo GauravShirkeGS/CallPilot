@@ -104,7 +104,8 @@ public class Position {
         List<BigDecimal> levels = targets.isEmpty() ? List.of(target) : targets;
         BigDecimal t1 = levels.get(0);
         // LOCK, once its stop is at target 1 or higher: only a price strictly below the stop sells.
-        boolean strict = rule == ExitRule.LOCK && (high.compareTo(t1) >= 0 || stop.compareTo(t1) >= 0);
+        boolean strict = (rule == ExitRule.LOCK || rule == ExitRule.SAFE_LOCK)
+                && (high.compareTo(t1) >= 0 || stop.compareTo(t1) >= 0);
         int belowStop = price.compareTo(stop);
         if (strict ? belowStop < 0 : belowStop <= 0) {
             // Filled at the traded price, which can be worse than the stop when the price gaps down.
@@ -157,13 +158,21 @@ public class Position {
                     return "Target " + reached + " reached, stop moved to target " + (reached - 1);
                 }
             }
-            case LOCK -> {
+            case LOCK, SAFE_LOCK -> {
                 BigDecimal last = levels.get(levels.size() - 1);
                 if (price.compareTo(last) >= 0) {
                     sell(openQuantity, last, levels.size() == 1 ? "Target 1" : "Last target", now);
                     return levels.size() == 1 ? "Target 1 reached" : "Last target reached";
                 }
                 // Worked out from the highest price, so it is the same after a restart.
+                if (rule == ExitRule.SAFE_LOCK && high.compareTo(t1) < 0) {
+                    BigDecimal third = buyPrice.add(t1.subtract(buyPrice).divide(BigDecimal.valueOf(3), 2, RoundingMode.UP));
+                    if (high.compareTo(third) >= 0 && stop.compareTo(buyPrice) < 0) {
+                        raiseStop(buyPrice);
+                        return "A third of the way to target 1, stop moved to the buy price";
+                    }
+                    return event;
+                }
                 List<BigDecimal> steps = lockLevels(levels);
                 int reached = -1;
                 for (int i = 0; i < steps.size(); i++) {

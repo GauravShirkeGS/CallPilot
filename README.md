@@ -323,6 +323,29 @@ Before 30 Dec 2026 the parts were never joined live: posts that were not replies
 "SL UPDATE 80" is saved as an update linked to its call and recorded on it, but never followed (a post never moves a
 stop loss). The replay row "T1 + SL UPDATE (what if)" shows what following it would have done.
 
+## SAFE_LOCK exit rule (30 Dec 2026)
+
+Example: buy 420, targets 450 / 470, channel stop 380. Start stop 390 (buy minus the distance to target 1, never
+further than the channel's stop); a third of the way to target 1 (430): stop to the buy price; target 1 (450): no sale,
+stop to 450; halfway to the next target (460): stop to 460, and so on; last target (470): sell everything (with one
+target, sell there). The stop never moves down. Before target 1, at or below the stop sells; after it, only strictly
+below; always at the live price. "Not active" and the 15:10 close work as before.
+
+SAFE_LOCK runs in the background on every followed call. The account switches to it only from
+`app_state.safe_lock_from` (V20), which stays empty until the owner approves the replay; then T1 runs in the background,
+lots are still worked out from the channel's stop, bot messages show our stop, the channel's stop and all targets, with
+a message each time the stop moves, and the dashboard shows results before and after the date.
+
+### Candles for missed calls: CallPilotCandles (run it yourself from STS)
+
+Read only: logs in, reads Angel One's 1-minute candles (`historical/v1/getCandleData`, the only path added to the
+allowlist), logs out. For the two calls missed on 30 Dec (SENSEX 82400 CE at 09:19:08, SENSEX 82600 CE at 09:33:09) it
+shows whether the entry was really there after the post, which targets were reached, and T1, OWN_SL_1, LOCK and
+SAFE_LOCK, 1 lot. Only minutes that start after the post are used; inside a minute the price goes open, low, high,
+close, so a stop counts before a target in the same minute. Marked "approximate, from candles"; never written to the
+account or the database. Run it while CallPilot is stopped, by 31 Dec 2026 (the contracts expire that day). Output:
+`data/candles/`.
+
 ## Replay (`/replay`)
 
 Every rule (T1, STEP, PROTECT, LOCK, the background tests, and T1 with the NOT ACTIVE exit) is replayed on every

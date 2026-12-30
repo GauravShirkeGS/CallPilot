@@ -183,7 +183,7 @@ class LockRuleTest {
         channel.onPost(new ChannelPost(1, -100L, 1, null, "NEW", ChannelFormatsTest.POST_1, now));
         TradeCall call = store.saved.get(0);
         assertEquals(ExitRule.T1, call.main().rule);
-        assertEquals(8, call.positions.size()); // main + T1, STEP, PROTECT, LOCK and three background tests
+        assertEquals(9, call.positions.size()); // main + T1, STEP, PROTECT, LOCK, SAFE_LOCK and three background tests
 
         market.put("S82700", bd("180"));
         engine.onPrices();

@@ -318,6 +318,23 @@ public class TradingEngine {
      */
     public static final LocalDate CHANNEL_LIVE_FROM = LocalDate.of(2026, 12, 28);
 
+    private ExitRule nextRule;
+    private LocalDate nextRuleFrom;
+
+    /**
+     * The account's exit rule changes to rule from this trading day (owner, 30 Dec 2026: SAFE_LOCK after the replay is
+     * approved). Null from: no change. Calls taken before the day keep the rule they were bought with.
+     */
+    public synchronized void setMainRuleFrom(ExitRule rule, LocalDate from) {
+        nextRule = rule;
+        nextRuleFrom = from;
+    }
+
+    /** The account's exit rule today. */
+    public synchronized ExitRule mainRule() {
+        return nextRule != null && nextRuleFrom != null && !today().isBefore(nextRuleFrom) ? nextRule : settings.mainRule();
+    }
+
     /** The engine's clock, for the time a channel post was deleted. */
     public Instant clockNow() {
         return clock.instant();
@@ -424,7 +441,7 @@ public class TradingEngine {
         call.target = cmd.target();
         call.targets = new ArrayList<>(cmd.targets());
         call.tag = cmd.tag();
-        call.rule = cmd.rule() != null ? cmd.rule() : settings.mainRule();
+        call.rule = cmd.rule() != null ? cmd.rule() : mainRule();
         call.trail = cmd.trail() != null ? cmd.trail() : cmd.entry().subtract(cmd.stopLoss());
         call.reason = cmd.reason();
         call.rawMessage = rawMessage;
@@ -737,7 +754,7 @@ public class TradingEngine {
                     .append(" (limit ").append(rupees(settings.maxRiskPerTrade())).append(" per trade, ")
                     .append(rupees(d.budget().max(BigDecimal.ZERO))).append(" usable now; purse ")
                     .append(rupees(d.purseLeft().max(BigDecimal.ZERO))).append(")");
-            ExitRule rule = cmd.rule() != null ? cmd.rule() : settings.mainRule();
+            ExitRule rule = cmd.rule() != null ? cmd.rule() : mainRule();
             b.append("\n  exit: ").append(rule.label);
         }
         if (!d.problems().isEmpty()) {
@@ -1119,7 +1136,9 @@ public class TradingEngine {
         }
         LocalDate day = today();
         List<BigDecimal> targets = call.targets == null || call.targets.isEmpty() ? List.of(call.target) : call.targets;
-        call.positions.add(Position.open(true, call.rule, qty, price, call.stopLoss, targets, call.trail,
+        // SAFE_LOCK's own stop is closer than the channel's; the lots were still worked out from the channel's stop.
+        BigDecimal ourStop = call.rule.startStop(price, call.stopLoss, targets.get(0));
+        call.positions.add(Position.open(true, call.rule, qty, price, ourStop, targets, call.trail,
                 call.lotSize(), call.chargeKind(), day));
         // The same trade under every exit rule, 1 lot each, to compare them on exactly the same calls. The entry tests
         // are bought by their own entry rules (entryTests).
@@ -1149,7 +1168,8 @@ public class TradingEngine {
                         + " · lot size " + call.lotSize()
                 : qty + " " + call.symbol + " at " + rupees(price);
         tell(call, "PAPER BUY " + what + (call.tag == Tag.RISKY ? " (RISKY)" : "")
-                + "\nStop loss " + rupees(call.stopLoss) + (targets.size() > 1 ? ", targets " : ", target ")
+                + (ourStop.compareTo(call.stopLoss) != 0 ? "\nOur stop " + rupees(ourStop) + " (channel's stop " + rupees(call.stopLoss) + ")"
+                        : "\nStop loss " + rupees(call.stopLoss)) + (targets.size() > 1 ? ", targets " : ", target ")
                 + targets.stream().map(TradingEngine::rupees).collect(Collectors.joining(" / "))
                 + "\nExit: " + call.rule.label
                 + "\nAt risk: " + rupees(call.main().openRisk()) + " before charges", call.id);
@@ -1443,8 +1463,8 @@ public class TradingEngine {
         List<RuleReport.Stats> accountRules = RuleReport.of(results, r -> !r.watchOnly());
         Map<Tag, RuleReport.Stats> byTag = new LinkedHashMap<>();
         for (Tag tag : List.of(Tag.NORMAL, Tag.RISKY)) {
-            byTag.put(tag, RuleReport.stats(settings.mainRule(), results.stream()
-                    .filter(r -> !r.watchOnly() && r.tag() == tag && r.rule() == settings.mainRule()).toList()));
+            byTag.put(tag, RuleReport.stats(mainRule(), results.stream()
+                    .filter(r -> !r.watchOnly() && r.tag() == tag && r.rule() == mainRule()).toList()));
         }
         List<RuleReport.Stats> channelRules = RuleReport.of(results, r -> !r.repeat() && r.closedAt() != null
                 && !LocalDate.ofInstant(r.closedAt(), clock.getZone()).isBefore(CHANNEL_LIVE_FROM));

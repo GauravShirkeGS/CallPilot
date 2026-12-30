@@ -211,6 +211,12 @@ public class JdbcStore implements Store, PostLog, com.callpilot.core.PostPrices 
     }
 
     /** The day the paper account's rules changed (V14), or null. */
+    /** From this day the account's exit rule is SAFE_LOCK; null while not switched (owner approves first). */
+    public LocalDate safeLockFrom() {
+        Date d = jdbc.queryForObject("SELECT safe_lock_from FROM app_state WHERE id = 1", Date.class);
+        return d == null ? null : d.toLocalDate();
+    }
+
     public LocalDate rulesFrom() {
         Date d = jdbc.queryForObject("SELECT rules_from FROM app_state WHERE id = 1", Date.class);
         return d == null ? null : d.toLocalDate();

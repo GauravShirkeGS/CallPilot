@@ -56,9 +56,12 @@ class OrderGuardTest {
                 paths.add(m.group(1));
             }
         }
-        assertEquals(3, paths.size(), paths.toString());
+        assertEquals(4, paths.size(), paths.toString());
         assertTrue(AngelEndpoints.ALLOWED.containsAll(paths), paths.toString());
-        assertEquals(3, AngelEndpoints.ALLOWED.size());
+        // Login, logout, quotes and (30 Dec 2026, read only) historical candles. Nothing else.
+        assertEquals(java.util.Set.of("/rest/auth/angelbroking/user/v1/loginByPassword",
+                "/rest/secure/angelbroking/user/v1/logout", "/rest/secure/angelbroking/market/v1/quote/",
+                "/rest/secure/angelbroking/historical/v1/getCandleData"), AngelEndpoints.ALLOWED);
     }
 
     @Test

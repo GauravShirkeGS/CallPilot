@@ -25,6 +25,12 @@ public enum ExitRule {
     /** A third of the way to target 1 moves the stop to the buy price; target 1 sells all. */
     PROTECT_THIRD("Stop to the buy price a third of the way, sell all at target 1"),
     /** Entry test: buy only after the channel says ACTIVE, within 30 minutes, if the price is in the entry. */
+    /**
+     * Owner, 30 Dec 2026: own stop (buy minus the distance to target 1, never further than the channel's), to the buy
+     * price a third of the way to target 1; at target 1 the stop moves to target 1 (no sale), then halfway steps as in
+     * LOCK; sell all at the last target. After target 1 only a price strictly below the stop sells.
+     */
+    SAFE_LOCK("Own stop, buy price a third of the way, lock target 1, step halfway, sell all at the last"),
     ENTRY_ACTIVE("Entry test: buy only after ACTIVE, sell all at target 1", true),
     /** Entry test: buy only when the price rises from below the entry to the entry or higher. */
     ENTRY_CROSS("Entry test: buy when the price rises through the entry, sell all at target 1", true);
@@ -44,7 +50,7 @@ public enum ExitRule {
 
     /** The stop a background position starts with: the channel's, or the own stop of OWN_SL_1 and OWN_SL_1_5. */
     public java.math.BigDecimal startStop(java.math.BigDecimal buy, java.math.BigDecimal channelStop, java.math.BigDecimal t1) {
-        java.math.BigDecimal times = this == OWN_SL_1 ? java.math.BigDecimal.ONE
+        java.math.BigDecimal times = this == OWN_SL_1 || this == SAFE_LOCK ? java.math.BigDecimal.ONE
                 : this == OWN_SL_1_5 ? new java.math.BigDecimal("1.5") : null;
         if (times == null || t1.compareTo(buy) <= 0) {
             return channelStop;

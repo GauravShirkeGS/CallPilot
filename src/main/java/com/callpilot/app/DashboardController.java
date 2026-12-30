@@ -57,6 +57,6 @@ public class DashboardController {
                         rulesFrom == null ? null : com.callpilot.core.RealMoneyLine.of(finished, settings, rulesFrom)),
                 new DashboardPage.Extra(com.callpilot.core.DeletedCalls.of(store.deletedCalls()),
                         com.callpilot.core.ChannelReader.callsByDay(store.postsBefore(com.callpilot.core.TradingEngine.CHANNEL_LIVE_FROM),
-                                java.time.ZoneId.of("Asia/Kolkata"))));
+                                java.time.ZoneId.of("Asia/Kolkata")), store.safeLockFrom(), store.accountResults()));
     }
 }

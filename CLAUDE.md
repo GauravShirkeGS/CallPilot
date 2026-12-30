@@ -46,6 +46,11 @@
   `TradingEngine.onChannelDelete` (WAITING → cancelled, bought → kept); `trade_call.deleted_at`,
   `channel_post_result.deleted_at`; never remove anything. `core/DeletedCalls` for the dashboard.
   Channel score only from `TradingEngine.CHANNEL_LIVE_FROM` (28 Dec 2026); older history via `ChannelReader.callsByDay`.
+- SAFE_LOCK (V20): `ExitRule.SAFE_LOCK` (startStop like OWN_SL_1), `Position.onPrice` (third → buy price, then LOCK
+  steps, strict after T1). Main position opens with `call.rule.startStop`. Account switch only via
+  `app_state.safe_lock_from` → `TradingEngine.setMainRuleFrom`/`mainRule()`; empty until the owner approves.
+- Candles: `AngelEndpoints.CANDLES` (allowlist now 4 paths), `angel/CandleClient`, `core/CandleReplay` (approximate,
+  after the post only, stop first), `app/CallPilotCandles` (owner runs it; never run the real login yourself).
 - Replay: `core/Replay`, page `/replay` (ReplayPage); no database changes.
 - Channel price check (V16): `core/ClaimCheck`, `PostPrices` (JdbcStore), `TradingEngine.notePost`; tape from the
   post (`taping`). Page `/check` (CheckPage).

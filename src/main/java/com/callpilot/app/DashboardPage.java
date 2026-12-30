@@ -56,7 +56,12 @@ public final class DashboardPage {
     }
 
     /** Calls the channel deleted, and older channel history (before 28 Dec 2026, may be incomplete). */
-    public record Extra(com.callpilot.core.DeletedCalls.Summary deleted, Map<java.time.LocalDate, Integer> olderCalls) {}
+    public record Extra(com.callpilot.core.DeletedCalls.Summary deleted, Map<java.time.LocalDate, Integer> olderCalls,
+                        java.time.LocalDate safeLockFrom, List<Map.Entry<java.time.LocalDate, java.math.BigDecimal>> results) {
+        public Extra(com.callpilot.core.DeletedCalls.Summary deleted, Map<java.time.LocalDate, Integer> olderCalls) {
+            this(deleted, olderCalls, null, List.of());
+        }
+    }
 
     public static String render(Snapshot s, List<JdbcStore.PostRow> posts, List<JdbcStore.LoggedMessage> messages,
                                 Instant now, List<String> health, com.callpilot.core.LotComparison.Report lots,
@@ -167,6 +172,25 @@ public final class DashboardPage {
 
     /** Lot sizes compared: the account's trades, then all channel calls. Display only. */
     private static void extra(StringBuilder b, Extra x) {
+        b.append("<section><h2>Account exit rule</h2>");
+        if (x.safeLockFrom() == null) {
+            b.append("<p>T1 (sell all at target 1). SAFE_LOCK runs in the background on every call; the account switches to it"
+                    + " only after the replay is approved.</p>");
+        } else {
+            String day = DAY.format(x.safeLockFrom());
+            b.append("<p>T1 before ").append(day).append(", SAFE_LOCK from ").append(day)
+                    .append(" (T1 runs in the background).</p><div class=scroll><table><tr><th>Period<th>Trades<th>Won<th>Result after charges</tr>");
+            for (boolean after : new boolean[] {false, true}) {
+                List<java.math.BigDecimal> nets = x.results().stream()
+                        .filter(e -> !e.getKey().isBefore(x.safeLockFrom()) == after).map(Map.Entry::getValue).toList();
+                long won = nets.stream().filter(n -> n.signum() > 0).count();
+                java.math.BigDecimal sum = nets.stream().reduce(java.math.BigDecimal.ZERO, java.math.BigDecimal::add);
+                b.append("<tr><td>").append(after ? "From " + day + ": SAFE_LOCK" : "Before " + day + ": T1").append("<td>")
+                        .append(nets.size()).append("<td>").append(won).append("<td>").append(money(sum)).append("</tr>");
+            }
+            b.append("</table></div>");
+        }
+        b.append("</section>");
         com.callpilot.core.DeletedCalls.Summary d = x.deleted();
         if (d != null) {
             b.append("<section><h2>Calls deleted by the channel</h2><p>Never removed from our records. Winning: ")

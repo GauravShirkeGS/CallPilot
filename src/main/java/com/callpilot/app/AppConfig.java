@@ -92,6 +92,7 @@ public class AppConfig {
         TradingEngine engine = new TradingEngine(p.toSettings(), feed, store, bot, Clock.system(IST), contracts);
         engine.setIndexHistory(indexes);
         engine.setPostPrices(store);
+        engine.setMainRuleFrom(com.callpilot.core.ExitRule.SAFE_LOCK, store.safeLockFrom());
         engine.setTape(tape); // before start, so a restart keeps watching today's bought calls for the tape
         engine.start();
         if (feed instanceof AngelOnePriceFeed live) {
