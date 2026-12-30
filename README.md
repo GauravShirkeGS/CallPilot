@@ -104,8 +104,8 @@ One line works too, in any letter case, with BUY first or last, `ABOVE 420`, and
   `PRICE SENSEX 450` sets the simulated premium.
 - **Expiry day:** an option still open at 15:10 on its expiry day is closed, even with market hours off. A contract
   that expires today is not bought after 15:00.
-- **Refused:** option selling or writing, futures, CALL/PUT instead of CE/PE, lots or quantity in the post, two
-  contracts, a missing stop loss and anything else not fully understood.
+- **Refused:** option selling or writing, futures, lots or quantity in the post, two contracts, a missing stop loss
+  and anything else not fully understood.
 - **Prices:** simulated premiums for now, starting at the entry premium. Angel One live prices come next.
 
 ## 5. Follow a Telegram channel
@@ -126,16 +126,31 @@ Sl 100                     Sl 120                             SL🚫- 260
                            Risky trade use low quantity       EX - JAN
 ```
 
+- **Words are flexible, numbers never (30 Dec 2026).** Emojis, bullets, extra spaces and `- : = . |` between words
+  and numbers are ignored, in any letter case: "Sensex - 82600 ce", "SENSEX-82600CE" and "Sensex 82600 ce" read the
+  same. A dash between two numbers is a range only right after Buy; anywhere else the call is refused. The words come
+  from `callpilot.reader` in application.yml (an empty list keeps the default):
+  buy `buy, by, above, abv, entry, @`; target `tg, tgt, trg, trgt, target, traget, tp, 🎯`; stop loss
+  `sl, s.l, s/l, stoploss, stop loss, 💀, 🚫`; CE `ce, call`; PE `pe, put`. "By" counts only right before a number in a
+  post that names CE or PE; 🎯, 💀 and @ only right before a number. A word of 5 or more letters may have one wrong,
+  missing or swapped letter (sensx, tagret), only when exactly one known word fits, so NIFTY, BANKNIFTY, FINNIFTY and
+  MIDCPNIFTY are never mixed up. CE, PE, CALL and PUT must be exact. A number is never guessed, corrected or completed:
+  a number without a word, a letter in a number, a comma between numbers that is not a thousands comma, SL not below
+  the entry or targets not above it and rising, or a contract that does not exist: refused with the reason.
 - **Entry:** BUY or ABOVE. `160 ++` (or ABOVE 160): from 160 up to 2% higher (`above-max-percent`).
   `170 - 180`: only from 170 to 180. A plain `Buy 160`: within 1% either side (`option-entry-tolerance-percent`).
-- **Targets:** TG, TGT, TRG or TARGET; all are saved, the first is used for now. A `+` after a target is ignored.
+- **Targets:** all are saved, separated by `/` or spaces ("Tg 450 470 ++"); the first is used for now. A `+` after a
+  target is ignored.
 - **Contract:** `SENSEX 82700 PE` or joined `82700PE`. No expiry: the nearest valid expiry, today included.
   `EX 15 JN`: 15 January. `EX - JAN`: January's monthly expiry (the last expiry of that month). A stated expiry
   is never replaced by another.
 - **Tags:** "risky", "high risk", "low quantity" mark a call RISKY; "btst", "stbt", "overnight", "carry",
   "positional" mark it BTST. BTST wins when both appear.
-- **Refused, with the reason:** commodities (CRUDEOIL and other MCX names), CALL/PUT instead of CE/PE, calls split
-  over several posts (the channel's older layout), and anything else not fully understood.
+- **Refused, with the reason:** commodities (CRUDEOIL and other MCX names) and anything else not fully understood.
+- **Same option again on the same day (30 Dec 2026):** not bought yet: the new call replaces the old one (the old one
+  is cancelled). Bought and still open: never bought again, the trade keeps its stop; the post is saved as REPEAT, NOT
+  TRADED and linked to the open call, so replies to it find that call. Already closed: one second try per option per
+  day; it is left out of the channel's score (`trade_call.repeat_of`, V18). Telegram BUY messages are not changed.
 - **Updates are never traded and send no alert:** "Active", plain numbers, "First tg done", "Book your proffit",
   "110 to 140", "Sl hit", "SL UPDATE 80". They are saved as the channel's claimed result, linked to their call when
   the post is a reply to it (or, without a reply, when only one call was posted that day); otherwise unlinked.
@@ -285,14 +300,19 @@ dashboard shows the account's results before and after it; the lot comparison's 
 
 ## Split calls
 
-Some calls come in three posts within seconds: "📊BANKNIFTY 62800 PUT BUY ABOVE ₹130-140+", then "TGT 150/170/200++"
-(or "🎯 115/125/140++"), then "SL 110" (or "💀 90"). CALL is CE and PUT is PE; "₹130-140+" is the range 130 to 140 and
-"₹560+" means 560 ++. The header waits (saved as WAITING FOR PARTS) and nothing is bought until both the targets and the
-stop loss are known; then the joined call is read and checked like any other call, with the freshness check counted
-from the header's time. A shorthand range "140-45" means 140 to 145 only if the stop loss is below 140 and target 1 above
+Some calls come in several posts within seconds: "📊BANKNIFTY 62800 PUT BUY ABOVE ₹130-140+", then "TGT 150/170/200++"
+(or "🎯 115/125/140++"), then "SL 110" (or "💀 90"). Since 30 Dec 2026 this works for every call style: any option call
+with its name, strike, CE/PE and entry but no target and/or stop loss waits (saved as WAITING FOR PARTS) up to 60
+seconds for the missing parts, in any order, from the next posts or replies to it. Nothing is bought until both the
+targets and the stop loss are known; then all the posts are read together like one post, with the same checks, and the
+freshness check counted from the first post's time. A shorthand range "140-45" means 140 to 145 only if the stop loss is below 140 and target 1 above
 145. RISKY or BTST in any part applies to the joined call. Refused: another call or an update (not chatter) before it is
-complete, a second target or stop loss post, an edited part, unclear words, or the parts not all within 60 seconds of
-the header; and after a restart while waiting. The parts are saved as PART, linked to the header (V17).
+complete, the same part twice, an edited part, unclear words, or the parts not all within 60 seconds of
+the header; and after a restart while waiting. The parts are saved as PART, linked to the header (V17), with the
+seconds each took. A shorthand range is the only number ever completed, and only in a split call.
+
+Before 30 Dec 2026 the parts were never joined live: posts that were not replies were loaded as replies to message 0
+(fixed in `JdbcStore.post`).
 
 "SL UPDATE 80" is saved as an update linked to its call and recorded on it, but never followed (a post never moves a
 stop loss). The replay row "T1 + SL UPDATE (what if)" shows what following it would have done.
@@ -383,8 +403,7 @@ Add a channel id as the argument to show only that channel. The database login c
 It prints the four example posts and then one table per channel: time, tag, contract, entry, SL, targets, decision
 (BUY 1 lot, WATCH ONLY or REFUSED), reason, and the channel's claimed result (its updates linked to the call, plain
 price posts counted as "12 price posts, last 195"), or "no result posted". Updates that cannot be linked to one call
-are listed under the table. Calls in the old layout (split over three posts, PUT/CALL, "₹55-60") are refused with the
-reason.
+are listed under the table.
 
 ## See how a message was read (PLAN log)
 

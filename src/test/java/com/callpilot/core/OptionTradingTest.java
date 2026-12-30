@@ -293,7 +293,7 @@ class OptionTradingTest {
         say("BUY SENSEX 82050 CE AT 420 SL 380 TGT 500");
         assertPlan("contract: NOT FOUND - there is no SENSEX 82050 CE", "WILL BE REFUSED");
         post("Sensex 82000 ce\nBuy 420\nTgt 500");
-        assertPlan("not clear enough: no stop loss", "Nothing will be done");
+        assertPlan("A call without its stop loss: waiting up to 60 seconds", "Nothing is bought before the stop loss is known");
         post("Good morning, market looks strong");
         assertPlan("Not a call and not an update");
         say("hello bhai");

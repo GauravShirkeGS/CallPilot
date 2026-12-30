@@ -102,6 +102,8 @@ public class TradeCall {
     public java.time.Instant postedAt;
     /** When the main position was bought. */
     public java.time.Instant boughtAt;
+    /** A second try at the same option on the same day: the first call. Left out of the channel's score. */
+    public UUID repeatOf;
     /** Calendar days from the trade date to the option's expiry. */
     public Integer daysToExpiry;
     /** At the buy: (buy - stop loss) x quantity, and (target 1 - buy) x quantity, before charges. */

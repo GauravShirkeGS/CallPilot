@@ -60,11 +60,13 @@ public class JdbcStore implements Store, PostLog, com.callpilot.core.PostPrices 
             jdbc.update("""
                     UPDATE trade_call SET posted_at = ?, bought_at = ?, days_to_expiry = ?, risk_to_sl = ?, reward_to_t1 = ?,
                         minutes_to_entry = ?, high_after_buy = ?, low_after_buy = ?, index_at_call = ?, index_move_15m = ?,
-                        active_at = ?, wait_at = ?, not_active_at = ?, plan_qty = ?, max_buy = ?, cross_below = ?, sl_update_to = ?, sl_update_at = ?
+                        active_at = ?, wait_at = ?, not_active_at = ?, plan_qty = ?, max_buy = ?, cross_below = ?, sl_update_to = ?, sl_update_at = ?,
+                        repeat_of = ?
                     WHERE id = ?""",
                     c.postedAt == null ? null : Timestamp.from(c.postedAt), c.boughtAt == null ? null : Timestamp.from(c.boughtAt),
                     c.daysToExpiry, c.riskToSl, c.rewardToT1, c.minutesToEntry, c.highAfterBuy, c.lowAfterBuy, c.indexAtCall,
-                    c.indexMove15m, ts(c.activeAt), ts(c.waitAt), ts(c.notActiveAt), c.planQty, c.maxBuy, c.crossBelow, c.slUpdateTo, ts(c.slUpdateAt), c.id);
+                    c.indexMove15m, ts(c.activeAt), ts(c.waitAt), ts(c.notActiveAt), c.planQty, c.maxBuy, c.crossBelow, c.slUpdateTo, ts(c.slUpdateAt),
+                    c.repeatOf, c.id);
             List<Object[]> rows = c.positions.stream().map(p -> new Object[] {
                     p.id, c.id, p.main, p.rule.name(), p.quantity, p.openQuantity, p.buyPrice, p.initialStop, p.stop,
                     p.target, p.trail, p.high, p.halfBooked, p.gross, p.charges, p.exitReason,
@@ -287,7 +289,8 @@ public class JdbcStore implements Store, PostLog, com.callpilot.core.PostPrices 
     @Override
     public List<RuleResult> ruleResults() {
         return jdbc.query("""
-                SELECT p.exit_rule, p.gross - p.charges AS net, c.watch_only, c.tag, p.closed_at
+                SELECT p.exit_rule, p.gross - p.charges AS net, c.watch_only, c.tag, p.closed_at,
+                       c.repeat_of IS NOT NULL AS repeat
                 FROM position p JOIN trade_call c ON c.id = p.call_id
                 WHERE NOT p.is_main AND NOT c.unreliable AND p.open_quantity = 0
                 ORDER BY p.closed_at, c.created_at""",
@@ -295,7 +298,7 @@ public class JdbcStore implements Store, PostLog, com.callpilot.core.PostPrices 
                     Timestamp closed = rs.getTimestamp("closed_at");
                     return new RuleResult(ExitRule.valueOf(rs.getString("exit_rule")), rs.getBigDecimal("net"),
                             rs.getBoolean("watch_only"), Tag.valueOf(rs.getString("tag")),
-                            closed == null ? null : closed.toInstant());
+                            closed == null ? null : closed.toInstant(), rs.getBoolean("repeat"));
                 });
     }
 
@@ -332,11 +335,13 @@ public class JdbcStore implements Store, PostLog, com.callpilot.core.PostPrices 
     }
 
     static ChannelPost post(ResultSet rs) throws SQLException {
+        // wasNull() must be read right after reply_to_id: read later it said "not a reply" was a reply to message 0,
+        // so split-call parts were never joined (30 Dec 2026).
         long reply = rs.getLong("reply_to_id");
+        Long replyTo = rs.wasNull() ? null : reply;
         Timestamp posted = rs.getTimestamp("posted_at");
         return new ChannelPost(rs.getLong("id"), rs.getLong("channel_id"), rs.getLong("message_id"),
-                rs.wasNull() ? null : reply, rs.getString("kind"), rs.getString("body"),
-                posted == null ? null : posted.toInstant());
+                replyTo, rs.getString("kind"), rs.getString("body"), posted == null ? null : posted.toInstant());
     }
 
     // ---- What was decided for each post (PostLog) ---------------------------------------------
@@ -470,6 +475,7 @@ public class JdbcStore implements Store, PostLog, com.callpilot.core.PostPrices 
         c.crossBelow = rs.getBoolean("cross_below");
         c.slUpdateTo = rs.getBigDecimal("sl_update_to");
         c.slUpdateAt = instant(rs.getTimestamp("sl_update_at"));
+        c.repeatOf = rs.getObject("repeat_of", java.util.UUID.class);
         if (rs.getString("instrument").equals("EQ") && rs.getString("token") != null) {
             c.stock = new Stock(c.symbol, rs.getString("exchange"), rs.getString("token"), c.symbol + "-EQ", null);
         }

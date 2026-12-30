@@ -91,7 +91,6 @@ class OptionPostParserTest {
                 "SENSEX 82000 CE 32 DEC BUY 420 SL 380 TGT 500",
                 "SENSEX 82000 CE 31 FEB BUY 420 SL 380 TGT 500",
                 "SENSEX 82000 CE EXPIRY NEXT BUY 420 SL 380 TGT 500",
-                "SENSEX 82000 CALL BUY 420 SL 380 TGT 500",
                 "SENSEX 82000 CE BUY 420 SL 380 TGT 500 2 LOTS",
                 "SENSEX 82000 CE 420 SL 380 TGT 500 BUY",
                 "BUY SENSEX 82000 CE BUY 420 SL 380 TGT 500",
@@ -112,8 +111,8 @@ class OptionPostParserTest {
         ChannelPostParser channel = new ChannelPostParser();
         Result call = channel.parse("Sensex 82000 ce\nBuy 420\nTgt 500\nSl 380");
         assertEquals("SENSEX", ((Result.Call) call).buy().option().underlying());
-        Result refused = channel.parse("Sensex 82000 ce\nBuy 420\nTgt 500");
-        assertTrue(((Result.Refused) refused).why().contains("stop loss"));
+        Result waiting = channel.parse("Sensex 82000 ce\nBuy 420\nTgt 500");
+        assertTrue(((Result.Incomplete) waiting).needStop());
         // Exit and book-half posts from the channel are never traded any more.
         assertInstanceOf(Result.Ignored.class, channel.parse("Sensex exit"));
         assertInstanceOf(Result.Ignored.class, channel.parse("EXIT SENSEX"));

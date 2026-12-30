@@ -162,8 +162,8 @@ class ChannelHandlerTest {
         post(2, null, "Good Morning Family ⚜️💛");
         assertEquals("IGNORED", log.last().kind());
         post(3, null, "Sensex 82700 pe\nBuy 160\nSl 100");
-        assertEquals("REFUSED", log.last().kind());
-        assertEquals("no target", log.last().reason());
+        assertEquals("WAITING FOR PARTS", log.last().decision()); // its targets may come in the next posts
+        assertEquals("waiting for the targets (60 seconds)", log.last().reason());
     }
 
     @Test

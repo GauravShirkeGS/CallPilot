@@ -27,10 +27,13 @@ import java.util.regex.Pattern;
  * </ul>
  */
 public final class OptionPostParser {
-    private static final Pattern TOKEN = Pattern.compile("\\d+(?:\\.\\d+)?|[A-Z][A-Z0-9&'-]*|[/@-]|\\++");
+    private static final Pattern TOKEN = Pattern.compile("\\d+(?:\\.\\d+)?|[A-Z][A-Z0-9&']*(?:-[A-Z][A-Z0-9&']*)*|[/@#-]|\\++");
+    private static final Pattern LETTERS_NUMBER = Pattern.compile("([A-Z]+)(\\d+(?:\\.\\d+)?)");
+    /** A number written with thousands commas: 3,150.50 / 12,500 / 1,25,000. Any other comma between digits is unclear. */
+    private static final Pattern THOUSANDS =
+            Pattern.compile("(?<![\\d,.])(?:\\d{1,2}(?:,\\d{2})*,\\d{3}|\\d{1,2}(?:,\\d{3})+)(?:\\.\\d+)?(?![\\d,])");
     private static final Pattern NUMBER = Pattern.compile("\\d{1,7}(\\.\\d{1,2})?");
     private static final Pattern NAME = Pattern.compile("[A-Z][A-Z0-9&-]{0,19}");
-    private static final Pattern STUCK_CONTRACT = Pattern.compile("([A-Z][A-Z&-]*?)(\\d{2,6}(?:\\.\\d{1,2})?)(CE|PE)");
     private static final List<String> MONTHS =
             List.of("JAN", "FEB", "MAR", "APR", "MAY", "JUN", "JUL", "AUG", "SEP", "OCT", "NOV", "DEC");
     /** Short forms the channel uses. "JN" is January (the owner's rule). */
@@ -44,7 +47,6 @@ public final class OptionPostParser {
     private static final Set<String> SELLING = Set.of("SELL", "SHORT", "WRITE", "WRITING", "WRITER");
     private static final Set<String> FUTURES = Set.of("FUT", "FUTURE", "FUTURES");
     private static final Set<String> QUANTITY = Set.of("LOT", "LOTS", "QTY", "QUANTITY");
-    private static final Set<String> CALL_PUT = Set.of("CALL", "CALLS", "PUT", "PUTS");
     private static final Set<String> NOT_A_NAME = new HashSet<>();
 
     static {
@@ -70,6 +72,15 @@ public final class OptionPostParser {
     }
 
     public Command.Buy parse(String text) {
+        return parse(text, false);
+    }
+
+    /**
+     * Reads a call. With splitCall, a short entry range "140-45" is read as 140 to 145 (owner, 29 Dec 2026): only for a
+     * call split over several posts, and the usual checks (stop loss below 140, target 1 above 145) still apply.
+     * A call with its name, strike, CE/PE and entry but no target or stop loss throws {@link Incomplete}.
+     */
+    public Command.Buy parse(String text, boolean splitCall) {
         Tag tag = Tag.of(text);
         List<String> t = tokens(text);
         for (String s : t) {
@@ -82,8 +93,8 @@ public final class OptionPostParser {
             if (QUANTITY.contains(s)) {
                 throw new CallPilotException("the post mentions lots or quantity, but CallPilot works out the quantity itself");
             }
-            if (CALL_PUT.contains(s)) {
-                throw new CallPilotException("write CE or PE instead of CALL or PUT");
+            if (s.equals("#")) {
+                throw new CallPilotException("a number with a comma that is not clear (numbers are never guessed)");
             }
         }
         List<Integer> types = new ArrayList<>();
@@ -126,7 +137,8 @@ public final class OptionPostParser {
         BigDecimal sl = null;
         List<BigDecimal> targets = new ArrayList<>();
         int buys = 0;
-        boolean aboveWord = false;
+        boolean aboveWord = false, entryWord = false;
+        boolean[] shorthand = {false};
         for (int p = 0; p < t.size(); p++) {
             if (used[p]) {
                 continue;
@@ -137,19 +149,20 @@ public final class OptionPostParser {
                 case "BUY" -> {
                     buys++;
                     if (p + 1 < t.size() && !used[p + 1] && NUMBER.matcher(t.get(p + 1)).matches()) {
-                        entry = entry(entry, t, used, p + 1);
+                        entry = entry(entry, t, used, p + 1, shorthand);
                     }
                 }
                 case "ABOVE", "ABV" -> {
                     aboveWord = true;
-                    entry = entry(entry, t, used, p + 1);
+                    entry = entry(entry, t, used, p + 1, shorthand);
                     entry.plus = entry.high == null;
                 }
                 case "AT", "@", "ENTRY", "NEAR", "CMP" -> {
                     if (key.equals("ENTRY") && p + 1 < t.size() && Set.of("ABOVE", "AT", "NEAR").contains(t.get(p + 1))) {
                         continue;
                     }
-                    entry = entry(entry, t, used, p + 1);
+                    entryWord = true;
+                    entry = entry(entry, t, used, p + 1, shorthand);
                 }
                 case "SL" -> {
                     if (sl != null) {
@@ -164,10 +177,18 @@ public final class OptionPostParser {
                     int q = p + 1;
                     targets.add(number("target", t, used, q));
                     q = skipPlus(t, used, q + 1);
-                    while (q + 1 < t.size() && !used[q] && t.get(q).equals("/")) {
-                        used[q] = true;
-                        targets.add(number("target", t, used, q + 1));
-                        q = skipPlus(t, used, q + 2);
+                    // "230 / 250 / 270" or "450 470": every target is kept.
+                    while (q < t.size() && !used[q]) {
+                        if (q + 1 < t.size() && t.get(q).equals("/")) {
+                            used[q] = true;
+                            targets.add(number("target", t, used, q + 1));
+                            q = skipPlus(t, used, q + 2);
+                        } else if (NUMBER.matcher(t.get(q)).matches()) {
+                            targets.add(number("target", t, used, q));
+                            q = skipPlus(t, used, q + 1);
+                        } else {
+                            break;
+                        }
                     }
                 }
                 case "EX", "EXP", "EXPIRY" -> {
@@ -179,6 +200,9 @@ public final class OptionPostParser {
                 default -> {
                     if (FILLER.contains(key)) {
                         continue;
+                    }
+                    if (key.equals("-")) {
+                        throw new CallPilotException("a dash between two numbers is only read as a range right after Buy");
                     }
                     if (key.startsWith("+")) {
                         throw new CallPilotException("not understood: \"" + key + "\" (a plus only counts right after the entry or a target)");
@@ -193,8 +217,13 @@ public final class OptionPostParser {
         if (buys > 1) {
             throw new CallPilotException("more than one BUY");
         }
-        if (buys == 0 && !aboveWord) {
+        if (buys == 0 && !aboveWord && !entryWord) {
             throw new CallPilotException("no BUY or ABOVE");
+        }
+        if (entry != null && (sl == null || targets.isEmpty())) {
+            String what = name + " " + strike.toPlainString() + " " + type + " · buy " + entry.low.toPlainString()
+                    + (entry.high != null ? " to " + entry.high.toPlainString() : entry.plus ? " ++" : "");
+            throw new Incomplete(what, targets.isEmpty(), sl == null);
         }
         if (entry == null || sl == null || targets.isEmpty()) {
             throw new CallPilotException("no " + (entry == null ? "entry premium" : sl == null ? "stop loss" : "target"));
@@ -214,13 +243,17 @@ public final class OptionPostParser {
             month = expiry[1];
             year = expiry[2] == 0 ? null : expiry[2];
         }
+        if (shorthand[0] && !splitCall) {
+            throw new CallPilotException("unclear entry range: a short range such as 140-45 is only read in a call split over"
+                    + " several posts");
+        }
         Command.OptionSpec spec = new Command.OptionSpec(name, strike, type, day, month, year);
         return new Command.Buy(spec.label(), entry.low, sl, targets.get(0), null, null, null,
                 entry.plus && entry.high == null, spec, entry.high, targets, tag);
     }
 
     /** Reads "160", "160 ++" or "170 - 180" starting at i. */
-    private static Entry entry(Entry before, List<String> t, boolean[] used, int i) {
+    private static Entry entry(Entry before, List<String> t, boolean[] used, int i, boolean[] shorthand) {
         if (before != null) {
             throw new CallPilotException("more than one entry price");
         }
@@ -230,6 +263,11 @@ public final class OptionPostParser {
         if (q + 1 < t.size() && !used[q] && t.get(q).equals("-") && NUMBER.matcher(t.get(q + 1)).matches()) {
             used[q] = true;
             e.high = number("entry range", t, used, q + 1);
+            BigDecimal full = e.high.compareTo(e.low) <= 0 ? shorthand(e.low, t.get(q + 1)) : null;
+            if (full != null) {
+                e.high = full;
+                shorthand[0] = true;
+            }
             if (e.high.compareTo(e.low) <= 0) {
                 throw new CallPilotException("unclear entry range " + e.low.toPlainString() + " - " + e.high.toPlainString());
             }
@@ -326,34 +364,111 @@ public final class OptionPostParser {
         return new BigDecimal(t.get(i));
     }
 
+    /** A call with its option and entry, but without its targets or stop loss yet: they may come in the next posts. */
+    public static final class Incomplete extends CallPilotException {
+        public final String understood;
+        public final boolean needTargets;
+        public final boolean needStop;
+
+        Incomplete(String understood, boolean needTargets, boolean needStop) {
+            super("no " + (needTargets && needStop ? "target or stop loss" : needTargets ? "target" : "stop loss"));
+            this.understood = understood;
+            this.needTargets = needTargets;
+            this.needStop = needStop;
+        }
+    }
+
+    /** "140" and "45": 145 (the last digits of 140 replaced). Null when that does not give a higher number. */
+    static BigDecimal shorthand(BigDecimal from, String to) {
+        String f = from.toPlainString();
+        if (f.contains(".") || to.contains(".") || to.length() >= f.length()) {
+            return null;
+        }
+        BigDecimal full = new BigDecimal(f.substring(0, f.length() - to.length()) + to);
+        return full.compareTo(from) > 0 ? full : null;
+    }
+
     /** The words and numbers of a post, upper case, without emojis and tag words. Shared with ChannelPostParser. */
     static List<String> tokens(String text) {
+        ReaderWords words = ReaderWords.current();
+        ReaderWords.Compiled c = words.compiled();
         String clean = (text == null ? "" : text).toUpperCase(Locale.ROOT).replace('’', '\'')
-                .replace('–', '-').replace('—', '-')
-                .replaceAll("[^A-Z0-9₹.,/@+&'\\-\\s]", " ");
-        clean = Tag.strip(clean)
-                .replaceAll("(?<=\\d),(?=\\d{2,3})", "")
+                .replace('–', '-').replace('—', '-');
+        // Words with symbols or spaces ("STOP LOSS", "S/L", "S.L", 🎯, 💀) are read before symbols are dropped.
+        for (String[] p : c.phrases()) {
+            String body = Pattern.quote(p[0]).replace(" ", "\\E[\\s.-]*\\Q");
+            String before = Character.isLetter(p[0].charAt(0)) ? "(?<![A-Z])" : "";
+            // A symbol word (🎯, 💀, @) only counts right before a number; elsewhere it is decoration ("Sl hit 🎯").
+            String after = Character.isLetter(p[0].charAt(p[0].length() - 1)) ? "(?![A-Z])"
+                    : Character.isLetter(p[0].charAt(0)) ? "" : "(?=[\\s:=|.-]*₹?\\s*\\d)";
+            clean = clean.replaceAll(before + body + after, " " + Matcher.quoteReplacement(p[1]) + " ");
+        }
+        // Emojis, bullets and : = | are dropped.
+        clean = clean.replaceAll("[^A-Z0-9₹.,/@+&'\\-\\s]", " ");
+        clean = Tag.strip(clean);
+        Matcher th = THOUSANDS.matcher(clean);
+        StringBuilder sb = new StringBuilder();
+        while (th.find()) {
+            th.appendReplacement(sb, th.group().replace(",", ""));
+        }
+        th.appendTail(sb);
+        clean = sb.toString()
+                .replaceAll("(?<=\\d),(?=\\d)", " # ")
+                // A dot is kept only inside a number.
+                .replaceAll("(?<!\\d)\\.|\\.(?!\\d)", " ")
                 .replaceAll("\\bBANK\\s+NIFTY\\b", "BANKNIFTY").replaceAll("\\bFIN\\s+NIFTY\\b", "FINNIFTY")
-                .replaceAll("STOP[ -]*LOSS", "SL").replaceAll("\\bS/L\\b", "SL")
-                .replaceAll("\\b(TARGETS?|TGTS?|TP|TG|TRG)(?=\\d|\\b)", "TGT ").replaceAll("\\bSL(?=\\d)", "SL ")
-                .replaceAll("\\b(BUY|ABOVE|ABV|ENTRY|AT)(?=\\d)", "$1 ")
-                .replaceAll("\\b(SL|TGT|ABOVE|ABV|AT|ENTRY|NEAR|CMP|BUY)\\s*-\\s*(?=₹?\\d)", "$1 ")
+                .replaceAll("\\bMIDCP\\s+NIFTY\\b", "MIDCPNIFTY")
                 .replaceAll("\\b(EX|EXP|EXPIRY)\\s*-\\s*(?=\\d|[A-Z])", "$1 ");
-        List<String> t = new ArrayList<>();
+        List<String> raw = new ArrayList<>();
         Matcher m = TOKEN.matcher(clean);
         while (m.find()) {
             String s = m.group();
-            Matcher stuck = STUCK_CONTRACT.matcher(s);
+            Matcher stuck = c.stuckType().matcher(s);
             Matcher monthYear = MONTH_YEAR.matcher(s);
+            Matcher lettersNumber = LETTERS_NUMBER.matcher(s);
             if (stuck.matches()) {
-                t.add(stuck.group(1));
-                t.add(stuck.group(2));
-                t.add(stuck.group(3));
+                raw.add(stuck.group(1));
+                raw.add(stuck.group(2));
+                raw.add(stuck.group(3));
             } else if (monthYear.matches()) {
-                t.add(monthYear.group(1));
-                t.add(monthYear.group(2));
+                raw.add(monthYear.group(1));
+                raw.add(monthYear.group(2));
+            } else if (lettersNumber.matches() && words.canonical(lettersNumber.group(1)) != null) {
+                // "TG230", "SL160", "NIFTY25000"
+                raw.add(lettersNumber.group(1));
+                raw.add(lettersNumber.group(2));
             } else {
-                t.add(s);
+                raw.add(s);
+            }
+        }
+        // A dash counts only between two numbers ("190 - 200"); anywhere else it is a separator and dropped.
+        List<String> t = new ArrayList<>();
+        for (int i = 0; i < raw.size(); i++) {
+            String s = raw.get(i);
+            if (s.equals("-") && !(i > 0 && i + 1 < raw.size() && NUMBER.matcher(raw.get(i - 1)).matches()
+                    && NUMBER.matcher(raw.get(i + 1)).matches())) {
+                continue;
+            }
+            t.add(s);
+        }
+        List<String> written = List.copyOf(t);
+        for (int i = 0; i < t.size(); i++) {
+            String s = t.get(i);
+            if (!s.matches("[A-Z]+")) {
+                continue;
+            }
+            String to = words.canonical(s);
+            if (to != null) {
+                t.set(i, to);
+            }
+        }
+        // A short buy word ("BY") only counts right before a number in a post that names CE or PE: "by 210", not
+        // "profit booked by 10 points".
+        boolean option = t.contains("CE") || t.contains("PE");
+        for (int i = 0; i < t.size(); i++) {
+            if (t.get(i).equals("BUY") && written.get(i).length() <= 2
+                    && !(option && i + 1 < t.size() && NUMBER.matcher(t.get(i + 1)).matches())) {
+                t.set(i, written.get(i));
             }
         }
         return t;

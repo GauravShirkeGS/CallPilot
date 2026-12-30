@@ -101,11 +101,25 @@ class SplitCallTest {
 
     // ---- The 7 saved examples, through the parser only (no trades) --------------------------------
 
-    private static String joined(String header, String targets, String stop) {
-        SplitCall.Header h = SplitCall.header(header);
-        SplitCall.Part.Targets t = (SplitCall.Part.Targets) SplitCall.part(targets);
-        SplitCall.Part.Stop s = (SplitCall.Part.Stop) SplitCall.part(stop);
-        return PostLog.describe(SplitCall.join(h, t.targets(), s.stop(), List.of(h.rest(), t.rest(), s.rest())));
+    /** Reads the posts in order through the reader only, and returns the joined call or why it was given up. */
+    static String joined(String... posts) {
+        ChannelReader reader = new ChannelReader();
+        Instant at = Instant.parse("2026-12-29T07:47:12Z");
+        List<ChannelReader.Out> outs = new ArrayList<>();
+        long id = 1;
+        for (String text : posts) {
+            outs.addAll(reader.onPost(new ChannelPost(id, -100L, id, null, "NEW", text, at)));
+            id++;
+        }
+        for (ChannelReader.Out o : outs) {
+            if (o instanceof ChannelReader.Out.Joined j) {
+                return PostLog.describe(j.buy());
+            }
+            if (o instanceof ChannelReader.Out.GaveUp g) {
+                return "refused: " + g.why();
+            }
+        }
+        return "not joined";
     }
 
     @Test
@@ -128,21 +142,25 @@ class SplitCallTest {
 
     @Test
     void notPartsOrHeaders() {
-        assertNull(SplitCall.part("SL UPDATE 80"));
+        assertNull(ChannelPostParser.piece("SL UPDATE 80"));
         assertEquals(0, bd("80").compareTo(Claim.parse("SL UPDATE 80").slUpdate()));
-        assertNull(SplitCall.part("Sl hit"));
-        assertNull(SplitCall.part("144"));
-        assertNull(SplitCall.header("Nifty 25250 pe\nBuy - 65 ++\nTg - 75 / 90 ++\nSl 50"));
+        assertNull(ChannelPostParser.piece("Sl hit"));
+        assertNull(ChannelPostParser.piece("144"));
+        assertTrue(new ChannelPostParser().parse("Nifty 25250 pe\nBuy - 65 ++\nTg - 75 / 90 ++\nSl 50")
+                instanceof ChannelPostParser.Result.Call);
     }
 
     @Test
     void shorthandRangesOnlyWhenTheStopAndTarget1MakeThemClear() {
-        SplitCall.Header h = SplitCall.header("NIFTY 25600 PUT BUY ABOVE ₹140-45+");
-        assertEquals("the entry range 140-45 is not clear", assertRefused(() ->
-                SplitCall.join(h, List.of(bd("145"), bd("160")), bd("125"), List.of()))); // target 1 not above 145
-        assertEquals("the entry range 140-45 is not clear", assertRefused(() ->
-                SplitCall.join(h, List.of(bd("155")), bd("140"), List.of()))); // stop not below 140
-        assertEquals(0, bd("145").compareTo(SplitCall.join(h, List.of(bd("155")), bd("125"), List.of()).entryHigh()));
+        String h = "NIFTY 25600 PUT BUY ABOVE ₹140-45+";
+        assertTrue(joined(h, "TGT 145/160", "SL 125").startsWith("refused: the stop loss must be below"), // target 1 not above 145
+                joined(h, "TGT 145/160", "SL 125"));
+        assertTrue(joined(h, "TGT 155", "SL 140").startsWith("refused: the stop loss must be below"), // stop not below 140
+                joined(h, "TGT 155", "SL 140"));
+        assertEquals("NIFTY 25600 PE, nearest expiry · buy 140 to 145 · SL 125 · target 155", joined(h, "TGT 155", "SL 125"));
+        // In one post a short range is never read.
+        assertTrue(new ChannelPostParser().parse("NIFTY 25600 PE BUY ABOVE 140-45 TGT 155 SL 125")
+                instanceof ChannelPostParser.Result.Refused);
     }
 
     private static String assertRefused(Runnable r) {
@@ -203,7 +221,7 @@ class SplitCallTest {
         long h = post(BANKNIFTY);
         post("SL 110");
         post("SL 105");
-        assertEquals("split call: two stop loss posts", header(h)[2]);
+        assertEquals("split call: the stop loss came twice", header(h)[2]);
         assertTrue(store.saved.isEmpty());
     }
 
@@ -221,7 +239,7 @@ class SplitCallTest {
         post("TGT 150/170/200++");
         now = now.plusSeconds(61);
         post("SL 110");
-        assertEquals("split call: the target and stop loss did not both come within 60 seconds", header(h)[2]);
+        assertEquals("split call: the stop loss did not come within 60 seconds", header(h)[2]);
         assertTrue(store.saved.isEmpty());
 
         long h2 = post(BANKNIFTY);

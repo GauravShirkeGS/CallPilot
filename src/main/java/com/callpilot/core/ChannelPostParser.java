@@ -28,7 +28,16 @@ public final class ChannelPostParser {
         }
 
         record Ignored() implements Result {}
+
+        /**
+         * An option call with its name, strike, CE/PE and entry, but without its targets and/or stop loss. They may
+         * come in the next posts (see {@link ChannelReader}); it is never bought before they are known.
+         */
+        record Incomplete(String understood, boolean needTargets, boolean needStop) implements Result {}
     }
+
+    /** A post that only gives targets and/or a stop loss, for a call that is waiting for them. */
+    public record Piece(boolean targets, boolean stop) {}
 
     private static final Pattern NUMBER = Pattern.compile("\\d{1,7}(\\.\\d{1,2})?");
     /** MCX commodities. Their calls are refused: CallPilot has no commodity prices. */
@@ -57,12 +66,14 @@ public final class ChannelPostParser {
         if (commodity != null) {
             return new Result.Refused(commodity + " is a commodity: commodity calls are not traded", commodityContract(text));
         }
-        boolean entryWord = t.contains("BUY") || t.contains("ABOVE") || t.contains("ABV");
-        boolean option = t.contains("CE") || t.contains("PE")
-                || ((t.contains("CALL") || t.contains("PUT")) && hasNumber);
+        boolean entryWord = t.contains("BUY") || t.contains("ABOVE") || t.contains("ABV") || t.contains("ENTRY")
+                || t.contains("@");
+        boolean option = t.contains("CE") || t.contains("PE");
         if (entryWord && option) {
             try {
                 return new Result.Call(new OptionPostParser().parse(text));
+            } catch (OptionPostParser.Incomplete e) {
+                return new Result.Incomplete(e.understood, e.needTargets, e.needStop);
             } catch (CallPilotException e) {
                 return new Result.Refused(e.getMessage());
             }
@@ -76,8 +87,7 @@ public final class ChannelPostParser {
                 return new Result.Refused("names an option but has no BUY or ABOVE");
             }
             if ((t.contains("TGT") || t.contains("SL")) && hasNumber) {
-                return new Result.Refused("only targets or a stop loss, without the option or stock: a call split over"
-                        + " several posts is not read");
+                return new Result.Refused("only targets or a stop loss, and no call is waiting for them");
             }
             return new Result.Ignored();
         }
@@ -89,6 +99,46 @@ public final class ChannelPostParser {
             }
         }
         return new Result.Refused("ABOVE without an option: stock calls need BUY and the stock name");
+    }
+
+    /**
+     * A call split over several posts, joined: read like one post, with a short entry range ("140-45") allowed. Its
+     * targets and stop loss must all be there now.
+     */
+    public Result parseJoined(String text) {
+        try {
+            return new Result.Call(new OptionPostParser().parse(text, true));
+        } catch (OptionPostParser.Incomplete e) {
+            return new Result.Refused("still " + e.getMessage());
+        } catch (CallPilotException e) {
+            return new Result.Refused(e.getMessage());
+        }
+    }
+
+    /**
+     * Whether a post only gives targets and/or a stop loss ("TGT 490/530/570++", "Sl - 160", "🎯 115/125"), with no
+     * option, no buy and no claim such as "SL hit" or "SL UPDATE 80". Null when it does not. Whether every word in it is
+     * clear is checked when the call is joined.
+     */
+    public static Piece piece(String text) {
+        List<String> t = OptionPostParser.tokens(text);
+        for (String s : t) {
+            if (Set.of("CE", "PE", "BUY", "ABOVE", "ABV", "ENTRY", "@").contains(s)) {
+                return null;
+            }
+        }
+        Claim claim = Claim.parse(text);
+        if (claim != null && (claim.slHit() || claim.slUpdate() != null || claim.targetsDone() != null || claim.allTargets()
+                || claim.activity() != null || claim.book() || claim.from() != null)) {
+            return null; // "SL hit", "SL UPDATE 80", "First tg done": claims, not parts ("💀 90" reads as a bare price)
+        }
+        boolean targets = false, stop = false;
+        for (int i = 0; i + 1 < t.size(); i++) {
+            boolean number = NUMBER.matcher(t.get(i + 1)).matches();
+            targets |= t.get(i).equals("TGT") && number;
+            stop |= t.get(i).equals("SL") && number;
+        }
+        return targets || stop ? new Piece(targets, stop) : null;
     }
 
     private static String commodityContract(String text) {

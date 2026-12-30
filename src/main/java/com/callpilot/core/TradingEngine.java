@@ -312,11 +312,64 @@ public class TradingEngine {
     /** A call that was taken, for the account or as watch only: its ID and the reply. */
     public record Accepted(UUID callId, boolean watchOnly, String message) {}
 
+    /** The same option called again while its trade is open: never bought again. callId is the open call. */
+    public static final class Repeat extends CallPilotException {
+        public final UUID callId;
+
+        Repeat(UUID callId, String message) {
+            super(message);
+            this.callId = callId;
+        }
+    }
+
+    /**
+     * The same option called again on the same day (owner, 30 Dec 2026). Not bought yet: the new call replaces the
+     * old one. Bought and still open: never buy more (throws {@link Repeat}). Already closed: one second try per option
+     * per day, marked as a repeat so the channel's score counts the option once. Returns the first call of a second
+     * try, or null.
+     */
+    private TradeCall repeatCheck(String symbol) {
+        List<TradeCall> same = calls.stream().filter(c -> c.tradeDate.equals(today()) && symbol.equals(c.symbol)).toList();
+        for (TradeCall c : same) {
+            if (c.status == TradeCall.Status.OPEN) {
+                throw new Repeat(c.id, "already bought and still open, so it is not bought again. The trade keeps its stop loss.");
+            }
+        }
+        for (TradeCall c : same) {
+            if (c.status == TradeCall.Status.WAITING) {
+                cancel(c, "replaced by a newer call for the same option");
+            }
+        }
+        List<TradeCall> tried = same.stream().filter(c -> c.status == TradeCall.Status.CLOSED && c.boughtAt != null).toList();
+        if (tried.size() >= 2) {
+            throw new CallPilotException("already tried twice today: one second try per option per day");
+        }
+        return tried.isEmpty() ? null : tried.get(0);
+    }
+
     /** Like buy, but also returns the new call's ID. Refusals throw CallPilotException with the reason. */
     public synchronized Accepted accept(Command.Buy cmd, String rawMessage, Instant sentAt) {
+        return accept(cmd, rawMessage, sentAt, false);
+    }
+
+    /** A call from the channel: like accept, with the rules for the same option called again (see repeatCheck). */
+    public synchronized Accepted acceptChannel(Command.Buy cmd, String rawMessage, Instant sentAt) {
+        return accept(cmd, rawMessage, sentAt, true);
+    }
+
+    private Accepted accept(Command.Buy cmd, String rawMessage, Instant sentAt, boolean channel) {
         Draft d = draft(cmd, sentAt);
         if (!d.problems().isEmpty()) {
             throw new CallPilotException(d.problems().get(0));
+        }
+        boolean waitingBefore = calls.stream().anyMatch(c -> c.status == TradeCall.Status.WAITING);
+        TradeCall firstTry = channel ? repeatCheck(d.symbol()) : null;
+        if (channel && waitingBefore) {
+            // A replaced call no longer blocks this one.
+            d = draft(cmd, sentAt);
+            if (!d.problems().isEmpty()) {
+                throw new CallPilotException(d.problems().get(0));
+            }
         }
         boolean watch = !d.skips().isEmpty();
         TradeCall call = new TradeCall();
@@ -344,6 +397,7 @@ public class TradingEngine {
         call.status = TradeCall.Status.WAITING;
         call.createdAt = clock.instant();
         call.postedAt = sentAt;
+        call.repeatOf = firstTry == null ? null : firstTry.id;
         if (call.contract != null) {
             call.daysToExpiry = (int) java.time.temporal.ChronoUnit.DAYS.between(call.tradeDate, call.contract.expiry());
             Instant at = sentAt != null ? sentAt : call.createdAt;
@@ -1353,7 +1407,7 @@ public class TradingEngine {
             byTag.put(tag, RuleReport.stats(settings.mainRule(), results.stream()
                     .filter(r -> !r.watchOnly() && r.tag() == tag && r.rule() == settings.mainRule()).toList()));
         }
-        List<RuleReport.Stats> channelRules = RuleReport.of(results, r -> true);
+        List<RuleReport.Stats> channelRules = RuleReport.of(results, r -> !r.repeat());
         BigDecimal total = total();
         Account account = new Account(settings.accountName(), settings.capital(), total, purse(),
                 total.subtract(settings.capital()).max(BigDecimal.ZERO), settings.floor(), paused && settings.floorStops(),

@@ -49,12 +49,14 @@ class ChannelPostParserTest {
                 "BUY TATASTEEL ABOVE 150 SL 146 TGT 158 BUY SBIN ABOVE 800 SL 790 TGT 820",
                 "BUY TATA STEEL ABOVE 150 SL 146 TGT 158",
                 "BUY TATASTEEL ABOVE 150 SL 156 TGT 158",
-                // the channel's older layout: one call over three posts, CALL/PUT and short ranges
-                "SENSEX 83600 PUT BUY ABOVE ₹55-60",
+                // a target post alone, with no call waiting for it
                 "TGT 70/80/100++",
-                "💹NIFTY 25600 CALL BUY ABOVE ₹100-105+",
                 "Nifty 25000 pe Buy above 195 target 230 and loss 185"}) {
             assertInstanceOf(Result.Refused.class, parser.parse(s), s);
+        }
+        // The first post of a call split over several posts waits for its targets and stop loss (ChannelReader).
+        for (String s : new String[] {"SENSEX 83600 PUT BUY ABOVE ₹55-60", "💹NIFTY 25600 CALL BUY ABOVE ₹100-105+"}) {
+            assertInstanceOf(Result.Incomplete.class, parser.parse(s), s);
         }
     }
 

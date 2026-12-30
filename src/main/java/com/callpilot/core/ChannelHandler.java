@@ -9,7 +9,6 @@ import java.time.Instant;
  * claimed result, linked to their call. Every post is saved with what was understood, the decision and the reason.
  */
 public class ChannelHandler {
-    private final ChannelPostParser parser = new ChannelPostParser();
     private final TradingEngine engine;
     private final Notifier notifier;
     private final PostLog log;
@@ -29,48 +28,47 @@ public class ChannelHandler {
         onPost(new ChannelPost(0, 0, 0, null, kind, text, postedAt));
     }
 
-    /** A split call waits this long after its header for the target and stop loss; the freshness check counts from it too. */
-    public static final java.time.Duration SPLIT_WAIT = java.time.Duration.ofSeconds(60);
+    /** A split call waits this long after its first post for the target and stop loss; the freshness check counts from it too. */
+    public static final java.time.Duration SPLIT_WAIT = ChannelReader.WAIT;
 
-    /** A split call's header and the parts that came so far. Never bought until the stop loss and targets are known. */
-    private static final class Pending {
-        final ChannelPost header;
-        final SplitCall.Header h;
-        java.util.List<java.math.BigDecimal> targets;
-        java.math.BigDecimal stop;
-        final java.util.List<String> texts = new java.util.ArrayList<>();
-        final java.util.Set<Long> messages = new java.util.HashSet<>();
+    private final ChannelReader reader = new ChannelReader();
 
-        Pending(ChannelPost header, SplitCall.Header h) {
-            this.header = header;
-            this.h = h;
-            messages.add(header.messageId());
-        }
-    }
-
-    private Pending pending;
-
-    /** Gives up a split call whose parts did not all come within SPLIT_WAIT of its header. */
+    /** Gives up a split call whose parts did not all come within SPLIT_WAIT of its first post. */
     public synchronized void expire(Instant now) {
-        if (pending != null && pending.header.postedAt() != null && now.isAfter(pending.header.postedAt().plus(SPLIT_WAIT))) {
-            refusePending("the target and stop loss did not both come within " + SPLIT_WAIT.toSeconds() + " seconds");
-        }
+        act(reader.expire(now));
     }
 
     public synchronized void onPost(ChannelPost post) {
-        if (post.postedAt() != null) {
-            expire(post.postedAt());
+        act(reader.onPost(post));
+    }
+
+    private void act(java.util.List<ChannelReader.Out> outs) {
+        for (ChannelReader.Out o : outs) {
+            if (o instanceof ChannelReader.Out.Read r) {
+                single(r.post(), r.result());
+            } else if (o instanceof ChannelReader.Out.Waiting w) {
+                Plan.log("channel post", w.post().text(), "A call without its " + w.missing() + ": waiting up to "
+                        + SPLIT_WAIT.toSeconds() + " seconds for them. Nothing is bought before the stop loss is known.");
+                log.save(new PostLog.Entry(w.post(), "CALL", Tag.of(w.post().text()), w.understood() + " (split call)",
+                        "WAITING FOR PARTS", "waiting for the " + w.missing() + " (" + SPLIT_WAIT.toSeconds() + " seconds)",
+                        null, null, null));
+            } else if (o instanceof ChannelReader.Out.Part p) {
+                log.save(new PostLog.Entry(p.post(), "PART", null, p.what(), "PART OF CALL",
+                        p.problem() != null ? p.problem() : "part of the split call above, " + p.seconds() + " s after it",
+                        null, p.header().eventId(), null));
+            } else if (o instanceof ChannelReader.Out.Joined j) {
+                joined(j);
+            } else if (o instanceof ChannelReader.Out.GaveUp g) {
+                Plan.log("channel split call", g.post().text(), "Not traded: " + g.why() + ".");
+                notifier.send("Channel split call not traded: " + g.why() + ".\n\n" + g.post().text(), null);
+                log.finish(g.post().eventId(), "REFUSED", Tag.of(g.post().text()), g.understood() + " (split call)", "REFUSED",
+                        "split call: " + g.why(), null);
+            }
         }
-        if (split(post)) {
-            return;
-        }
+    }
+
+    private void single(ChannelPost post, Result result) {
         String text = post.text();
-        Result result = parser.parse(text);
-        if (pending != null && !(result instanceof Result.Ignored)) {
-            refusePending(result instanceof Result.Update
-                    ? "an update came before its target and stop loss were both known, so it is not clear"
-                    : "another call came before its target and stop loss were both known");
-        }
         if (post.kind().equals("EDIT")) {
             // Edits never change a trade: the price has moved on and the change may be a correction of any kind.
             Plan.log("edited channel post", text, "Edited posts never change a trade. You will only be told about it.");
@@ -81,7 +79,7 @@ public class ChannelHandler {
                     "edited posts never change a trade", null, null, null));
             return;
         }
-        if (result instanceof Result.Ignored) {
+        if (result instanceof Result.Ignored || result instanceof Result.Incomplete) {
             Plan.log("channel post", text, "Not a call and not an update. Nothing will be done.");
             log.save(new PostLog.Entry(post, "IGNORED", null, "", "NOTHING", "not a call and not an update", null, null, null));
         } else if (result instanceof Result.Update u && u.claim().activity() != null) {
@@ -113,17 +111,24 @@ public class ChannelHandler {
             Plan.log("channel post", text, engine.plan(buy, post.postedAt()));
             String understood = PostLog.describe(buy);
             try {
-                TradingEngine.Accepted a = engine.accept(buy, text, post.postedAt());
+                TradingEngine.Accepted a = engine.acceptChannel(buy, text, post.postedAt());
                 notifier.send("Channel call " + buy.symbol() + ": " + a.message(), null);
                 log.save(new PostLog.Entry(post, "CALL", buy.tag(), understood, a.watchOnly() ? "WATCH ONLY" : "ACCEPTED",
                         a.message(), a.callId(), null, null));
                 engine.notePost(post.eventId(), a.callId(), "call", post.postedAt());
+            } catch (TradingEngine.Repeat e) {
+                notifier.send("Channel call " + buy.symbol() + " again: " + e.getMessage(), null);
+                // Linked to the open call, so replies to this post ("Sl hit", "Active") find it.
+                log.save(new PostLog.Entry(post, "CALL", buy.tag(), understood, REPEAT, e.getMessage(), e.callId, null, null));
             } catch (CallPilotException e) {
                 notifier.send("Channel post not used: " + e.getMessage() + "\n\n" + text, null);
                 log.save(new PostLog.Entry(post, "CALL", buy.tag(), understood, "REFUSED", e.getMessage(), null, null, null));
             }
         }
     }
+
+    /** The decision saved for the same option called again while its trade is open. */
+    public static final String REPEAT = "REPEAT, NOT TRADED";
 
     /**
      * Finds the call an ACTIVE, WAIT or NOT_ACTIVE update is about and acts on it. A reply means the call it replies
@@ -160,106 +165,25 @@ public class ChannelHandler {
         return engine.onChannelStatus(target, what, post.postedAt());
     }
 
-    /**
-     * Handles the posts of a split call: its header, and its target and stop loss parts while it waits. An edit of
-     * one of its posts refuses it. Returns true when the post was used here.
-     */
-    private boolean split(ChannelPost post) {
-        if (post.kind().equals("EDIT")) {
-            if (pending != null && pending.messages.contains(post.messageId())) {
-                refusePending("one of its posts was edited");
-            }
-            return false;
-        }
-        SplitCall.Header h = SplitCall.header(post.text());
-        if (h != null) {
-            if (pending != null) {
-                refusePending("another call came before its target and stop loss were both known");
-            }
-            pending = new Pending(post, h);
-            pending.texts.add(h.rest());
-            String understood = h.underlying() + " " + h.strike().toPlainString() + " " + h.type() + " (split call) · buy above "
-                    + h.from().toPlainString() + (h.to() == null ? "" : "-" + h.to());
-            Plan.log("channel post", post.text(), "A split call: waiting up to " + SPLIT_WAIT.toSeconds()
-                    + " seconds for its target and stop loss. Nothing is bought before the stop loss is known.");
-            log.save(new PostLog.Entry(post, "CALL", Tag.of(post.text()), understood, "WAITING FOR PARTS",
-                    "waiting for the target and stop loss posts (" + SPLIT_WAIT.toSeconds() + " seconds)", null, null, null));
-            return true;
-        }
-        SplitCall.Part part = SplitCall.part(post.text());
-        if (part == null || pending == null || post.channelId() != pending.header.channelId()
-                || (post.replyTo() != null && post.replyTo() != pending.header.messageId())) {
-            return false;
-        }
-        long header = pending.header.eventId();
-        String what;
-        if (part instanceof SplitCall.Part.Targets t) {
-            if (pending.targets != null) {
-                log.save(new PostLog.Entry(post, "PART", null, "targets", "PART OF CALL", "a second target post", null, header, null));
-                refusePending("two target posts");
-                return true;
-            }
-            pending.targets = t.targets();
-            what = "targets " + String.join(" / ", t.targets().stream().map(java.math.BigDecimal::toPlainString).toList());
-        } else {
-            SplitCall.Part.Stop s = (SplitCall.Part.Stop) part;
-            if (pending.stop != null) {
-                log.save(new PostLog.Entry(post, "PART", null, "stop loss", "PART OF CALL", "a second stop loss post", null, header, null));
-                refusePending("two stop loss posts");
-                return true;
-            }
-            pending.stop = s.stop();
-            what = "stop loss " + s.stop().toPlainString();
-        }
-        pending.texts.add(part.rest());
-        pending.messages.add(post.messageId());
-        log.save(new PostLog.Entry(post, "PART", null, what, "PART OF CALL", "part of the split call above", null, header, null));
-        if (pending.targets != null && pending.stop != null) {
-            joinPending();
-        }
-        return true;
-    }
-
-    private void joinPending() {
-        Pending p = pending;
-        pending = null;
-        ChannelPost header = p.header;
-        String joined = header.text() + "\n(targets " + p.targets + ", stop loss " + p.stop.toPlainString() + ")";
-        Command.Buy buy;
+    private void joined(ChannelReader.Out.Joined j) {
+        ChannelPost header = j.post();
+        Command.Buy buy = j.buy();
+        String understood = PostLog.describe(buy) + " (joined from " + j.posts() + " posts)";
+        Plan.log("channel split call", j.text(), engine.plan(buy, header.postedAt()));
         try {
-            buy = SplitCall.join(p.h, p.targets, p.stop, p.texts);
-        } catch (CallPilotException e) {
-            finishRefused(p, e.getMessage());
-            return;
-        }
-        String understood = PostLog.describe(buy) + " (joined from " + p.messages.size() + " posts)";
-        Plan.log("channel split call", joined, engine.plan(buy, header.postedAt()));
-        try {
-            // The freshness check counts from the header's time.
-            TradingEngine.Accepted a = engine.accept(buy, joined, header.postedAt());
-            notifier.send("Channel call " + buy.symbol() + " (joined from " + p.messages.size() + " posts): " + a.message(), null);
+            // The freshness check counts from the first post's time.
+            TradingEngine.Accepted a = engine.acceptChannel(buy, j.text(), header.postedAt());
+            notifier.send("Channel call " + buy.symbol() + " (joined from " + j.posts() + " posts): " + a.message(), null);
             log.finish(header.eventId(), "CALL", buy.tag(), understood, a.watchOnly() ? "WATCH ONLY" : "ACCEPTED", a.message(),
                     a.callId());
             engine.notePost(header.eventId(), a.callId(), "call", header.postedAt());
+        } catch (TradingEngine.Repeat e) {
+            notifier.send("Channel call " + buy.symbol() + " again: " + e.getMessage(), null);
+            log.finish(header.eventId(), "CALL", buy.tag(), understood, REPEAT, e.getMessage(), e.callId);
         } catch (CallPilotException e) {
-            notifier.send("Channel post not used: " + e.getMessage() + "\n\n" + joined, null);
+            notifier.send("Channel post not used: " + e.getMessage() + "\n\n" + j.text(), null);
             log.finish(header.eventId(), "CALL", buy.tag(), understood, "REFUSED", e.getMessage(), null);
         }
-    }
-
-    private void refusePending(String why) {
-        Pending p = pending;
-        pending = null;
-        if (p != null) {
-            finishRefused(p, why);
-        }
-    }
-
-    private void finishRefused(Pending p, String why) {
-        Plan.log("channel split call", p.header.text(), "Not traded: " + why + ".");
-        notifier.send("Channel split call not traded: " + why + ".\n\n" + p.header.text(), null);
-        log.finish(p.header.eventId(), "REFUSED", Tag.of(p.header.text()), p.h.underlying() + " " + p.h.strike().toPlainString()
-                + " " + p.h.type() + " (split call)", "REFUSED", "split call: " + why, null);
     }
 
     /** Our price at an update about a call (by its call post's event), and one minute later. */
@@ -275,6 +199,9 @@ public class ChannelHandler {
         }
         if (result instanceof Result.Update u) {
             return u.claim().summary();
+        }
+        if (result instanceof Result.Incomplete i) {
+            return i.understood();
         }
         return result instanceof Result.Refused r ? r.understood() : "";
     }

@@ -37,9 +37,14 @@ public interface Store {
     /**
      * The result of one comparison position after charges. watchOnly and tag come from its call; closedAt orders them.
      */
-    record RuleResult(ExitRule rule, BigDecimal net, boolean watchOnly, Tag tag, java.time.Instant closedAt) {
+    /** repeat: a second try at the same option on the same day, left out of the channel's score. */
+    record RuleResult(ExitRule rule, BigDecimal net, boolean watchOnly, Tag tag, java.time.Instant closedAt, boolean repeat) {
         public RuleResult(ExitRule rule, BigDecimal net) {
             this(rule, net, false, Tag.NORMAL, null);
+        }
+
+        public RuleResult(ExitRule rule, BigDecimal net, boolean watchOnly, Tag tag, java.time.Instant closedAt) {
+            this(rule, net, watchOnly, tag, closedAt, false);
         }
     }
 }

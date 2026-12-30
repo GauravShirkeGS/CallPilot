@@ -12,7 +12,8 @@ public class ChannelWatcher {
     private final JdbcStore store;
     private final ChannelHandler handler;
 
-    public ChannelWatcher(JdbcStore store, TradingEngine engine, TelegramBot bot) {
+    public ChannelWatcher(JdbcStore store, TradingEngine engine, TelegramBot bot, ReaderProperties words) {
+        com.callpilot.core.ReaderWords.use(words.words());
         this.store = store;
         this.handler = new ChannelHandler(engine, bot, store);
         store.refuseUnfinishedSplits();

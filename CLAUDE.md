@@ -35,8 +35,13 @@
   table must equal the real option result (checked, tested). Never changes a decision.
 - Call details (V12 columns on trade_call): set in `accept`/`tryFill`/`applyPrice`; index levels from `IndexWatcher` into
   `IndexHistory`, information only (never a price). NULL = unknown.
-- Split calls (V17): `core/SplitCall` (header/part/join), pending state in `ChannelHandler` (`expire` called by
-  ChannelWatcher), `PostLog.finish`; `TradingEngine.noteSlUpdate` records SL UPDATE, never follows it.
+- Reader (30 Dec 2026): `ReaderWords` (word lists from `callpilot.reader`, `ReaderProperties`; one-letter slips only
+  when exactly one word fits; CE/PE exact), cleaning in `OptionPostParser.tokens`. Never guess a number.
+  `core/ChannelReader` reads posts in order without trading (calls, missing parts within 60 s for every call style,
+  `ChannelPostParser.Result.Incomplete`/`piece`/`parseJoined`); `ChannelHandler` acts on its output
+  (`expire` called by ChannelWatcher), `PostLog.finish`; `TradingEngine.noteSlUpdate` records SL UPDATE, never
+  follows it. Same option again (V18 `repeat_of`): `TradingEngine.acceptChannel`/`repeatCheck`, channel only.
+  `JdbcStore.post` must read `wasNull()` right after `reply_to_id`.
 - Replay: `core/Replay`, page `/replay` (ReplayPage); no database changes.
 - Channel price check (V16): `core/ClaimCheck`, `PostPrices` (JdbcStore), `TradingEngine.notePost`; tape from the
   post (`taping`). Page `/check` (CheckPage).
