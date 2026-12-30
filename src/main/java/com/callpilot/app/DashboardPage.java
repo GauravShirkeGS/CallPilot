@@ -52,6 +52,16 @@ public final class DashboardPage {
     public static String render(Snapshot s, List<JdbcStore.PostRow> posts, List<JdbcStore.LoggedMessage> messages,
                                 Instant now, List<String> health, com.callpilot.core.LotComparison.Report lots,
                                 Map<java.util.UUID, com.callpilot.core.DailySummary.ClaimRange> claims, Periods periods) {
+        return render(s, posts, messages, now, health, lots, claims, periods, null);
+    }
+
+    /** Calls the channel deleted, and older channel history (before 28 Dec 2026, may be incomplete). */
+    public record Extra(com.callpilot.core.DeletedCalls.Summary deleted, Map<java.time.LocalDate, Integer> olderCalls) {}
+
+    public static String render(Snapshot s, List<JdbcStore.PostRow> posts, List<JdbcStore.LoggedMessage> messages,
+                                Instant now, List<String> health, com.callpilot.core.LotComparison.Report lots,
+                                Map<java.util.UUID, com.callpilot.core.DailySummary.ClaimRange> claims, Periods periods,
+                                Extra extra) {
         StringBuilder b = new StringBuilder(16384).append(HEAD);
         Account a = s.account();
         b.append("<header><h1>CallPilot</h1><p>Paper trading").append(s.simulatedPrices() ? " with simulated prices" : " with live Angel One prices")
@@ -102,7 +112,8 @@ public final class DashboardPage {
                 + "watch-only calls (BTST, stocks, and calls skipped by a limit). Watch-only calls are 1 lot on live prices, "
                 + "never the account's money and never part of its result.</p><h3>Watch only</h3>");
         callTable(b, watched, true, "No watch-only calls today.", claims);
-        b.append("<h3>Exit rules on all calls</h3>");
+        b.append("<h3>Exit rules on all calls</h3><p>The channel's score: only calls recorded live since 28 Dec 2026; a"
+                + " second try at the same option counts once.</p>");
         ruleTable(b, s.channelRules());
         b.append("</section>");
         if (lots != null) {
@@ -110,6 +121,9 @@ public final class DashboardPage {
         }
         if (periods != null && periods.realMoney() != null) {
             realMoney(b, periods.rulesFrom(), periods.realMoney());
+        }
+        if (extra != null) {
+            extra(b, extra);
         }
 
         // ---- Every post
@@ -152,6 +166,49 @@ public final class DashboardPage {
             + "<th class=n>Average win<th class=n>Average loss<th class=n>Biggest fall</tr>";
 
     /** Lot sizes compared: the account's trades, then all channel calls. Display only. */
+    private static void extra(StringBuilder b, Extra x) {
+        com.callpilot.core.DeletedCalls.Summary d = x.deleted();
+        if (d != null) {
+            b.append("<section><h2>Calls deleted by the channel</h2><p>Never removed from our records. Winning: ")
+                    .append(d.winning()).append(" · losing: ").append(d.losing()).append(" · deleted before our result: ")
+                    .append(d.beforeResult()).append(" · never bought: ").append(d.neverBought()).append("</p>");
+            if (d.rows().isEmpty()) {
+                b.append("<p>No call deleted.</p>");
+            } else {
+                b.append("<table><tr><th>Posted</th><th>Call</th><th>Our result</th><th>Result at</th><th>Deleted at</th>"
+                        + "<th>Minutes after the result</th></tr>");
+                for (com.callpilot.core.DeletedCalls.Row r : d.rows()) {
+                    TradeCall c = r.call();
+                    b.append("<tr><td>").append(c.postedAt == null ? "" : esc(DAY_TIME.format(c.postedAt)))
+                            .append("</td><td>").append(esc(c.contract != null ? c.contract.fullName() : c.symbol))
+                            .append(c.watchOnly ? " (watch only)" : "").append("</td><td>")
+                            .append(r.result() == null ? "no result" : rupees(r.result())).append("</td><td>")
+                            .append(r.resultAt() == null ? "" : esc(DAY_TIME.format(r.resultAt()))).append("</td><td>")
+                            .append(esc(DAY_TIME.format(r.deletedAt()))).append("</td><td>")
+                            .append(r.minutesAfter() != null ? r.minutesAfter().toString()
+                                    : c.positions.isEmpty() ? "never bought" : "deleted before the result")
+                            .append("</td></tr>");
+                }
+                b.append("</table>");
+            }
+            b.append("</section>");
+        }
+        if (x.olderCalls() != null) {
+            int total = x.olderCalls().values().stream().mapToInt(Integer::intValue).sum();
+            b.append("<section><h2>Older channel history <small>may be incomplete</small></h2><p>Before 28 Dec 2026"
+                    + " posts were not all recorded live, so these calls are not in the channel's score: ").append(total)
+                    .append(" calls read from saved posts");
+            if (!x.olderCalls().isEmpty()) {
+                b.append(" (");
+                b.append(String.join(", ", x.olderCalls().entrySet().stream()
+                        .map(e -> e.getKey().getDayOfMonth() + " " + e.getKey().getMonth().toString().substring(0, 1)
+                                + e.getKey().getMonth().toString().substring(1, 3).toLowerCase() + ": " + e.getValue()).toList()));
+                b.append(")");
+            }
+            b.append(". See the dry run for each one.</p></section>");
+        }
+    }
+
     private static void periods(StringBuilder b, Periods p) {
         String day = DAY.format(p.rulesFrom());
         b.append("<h3>Before and after the rules change of ").append(day).append("</h3>")

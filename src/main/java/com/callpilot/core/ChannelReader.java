@@ -81,6 +81,13 @@ public final class ChannelReader {
         if (post.postedAt() != null) {
             out.addAll(expire(post.postedAt()));
         }
+        if (post.kind().equals("DELETE")) {
+            if (pending != null && pending.messages.contains(post.messageId())) {
+                out.add(giveUp("one of its posts was deleted by the channel"));
+            }
+            out.add(new Out.Read(post, new Result.Ignored()));
+            return out;
+        }
         boolean edit = post.kind().equals("EDIT");
         if (edit && pending != null && pending.messages.contains(post.messageId())) {
             out.add(giveUp("one of its posts was edited"));
@@ -140,6 +147,24 @@ public final class ChannelReader {
             }
         }
         return true;
+    }
+
+    /** Calls understood in these posts (read in order, no trades), by day in zone: for older history. */
+    public static java.util.Map<java.time.LocalDate, Integer> callsByDay(List<ChannelPost> posts, java.time.ZoneId zone) {
+        ChannelReader reader = new ChannelReader();
+        java.util.Map<java.time.LocalDate, Integer> days = new java.util.TreeMap<>();
+        List<Out> outs = new ArrayList<>();
+        for (ChannelPost p : posts) {
+            outs.addAll(reader.onPost(p));
+        }
+        outs.addAll(reader.expire(Instant.MAX));
+        for (Out o : outs) {
+            boolean call = o instanceof Out.Joined || (o instanceof Out.Read r && r.result() instanceof Result.Call);
+            if (call && o.post().postedAt() != null) {
+                days.merge(java.time.LocalDate.ofInstant(o.post().postedAt(), zone), 1, Integer::sum);
+            }
+        }
+        return days;
     }
 
     private Out giveUp(String why) {

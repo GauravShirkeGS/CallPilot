@@ -156,7 +156,13 @@ Sl 100                     Sl 120                             SL🚫- 260
   the post is a reply to it (or, without a reply, when only one call was posted that day); otherwise unlinked.
   CallPilot only uses its own prices.
 - Every post is saved in `channel_post_result` with what was understood, the decision and the reason.
-- Edited, deleted and older (HISTORY) posts never change or start a trade.
+- Edited and older (HISTORY) posts never change or start a trade.
+- **Deleted posts (30 Dec 2026):** a call the channel deletes before it is bought is cancelled; deleted after, the
+  trade and its stop are kept. Nothing is ever removed: the post and the call are marked DELETED BY CHANNEL with the
+  time (V19, which also marked the deletes recorded before), and the dashboard section "Calls deleted by the channel"
+  shows how many winning and losing calls were deleted, our real result and how many minutes after it.
+- **The channel's score** ("Exit rules on all calls", the lot table of all channel calls) uses only calls recorded
+  live since 28 Dec 2026. Older posts are shown separately as "Older channel history (may be incomplete)".
 
 ## 6. Live prices from Angel One (still paper trading)
 

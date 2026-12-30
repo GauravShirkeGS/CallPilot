@@ -67,7 +67,40 @@ public class ChannelHandler {
         }
     }
 
+    /** The decision saved for a post the channel deleted. */
+    public static final String DELETED = "DELETED BY CHANNEL";
+
+    /**
+     * The channel deleted a post (owner, 30 Dec 2026). A call not bought yet is cancelled; a bought call keeps its trade
+     * and stop. Nothing is removed: the post and the call are marked with the time, and the delete is saved too.
+     */
+    private void deleted(ChannelPost post) {
+        java.util.Optional<PostLog.Original> o = log.original(post.channelId(), post.messageId());
+        Instant at = engine.clockNow();
+        String reason;
+        java.util.UUID callId = null;
+        if (o.isEmpty()) {
+            reason = "a post that was never read";
+        } else {
+            log.markDeleted(o.get().eventId(), at);
+            if (o.get().callId() != null && "CALL".equals(o.get().kind()) && !REPEAT.equals(o.get().decision())) {
+                callId = o.get().callId();
+                reason = engine.onChannelDelete(callId);
+                notifier.send("The channel deleted a call: " + reason, null);
+            } else {
+                reason = "not a call that was followed; recorded";
+            }
+        }
+        Plan.log("deleted channel post", "message " + post.messageId(), reason + ".");
+        log.save(new PostLog.Entry(post, "DELETE", null, "deleted message " + post.messageId(), DELETED, reason, callId,
+                o.map(PostLog.Original::eventId).orElse(null), null));
+    }
+
     private void single(ChannelPost post, Result result) {
+        if (post.kind().equals("DELETE")) {
+            deleted(post);
+            return;
+        }
         String text = post.text();
         if (post.kind().equals("EDIT")) {
             // Edits never change a trade: the price has moved on and the change may be a correction of any kind.

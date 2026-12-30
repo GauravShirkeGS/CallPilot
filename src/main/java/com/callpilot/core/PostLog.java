@@ -34,6 +34,17 @@ public interface PostLog {
     default void finish(long eventId, String kind, Tag tag, String understood, String decision, String reason, UUID callId) {}
 
     /** The call that a call post (by its event id) created, if it created one. */
+    /** The first saved post with this message id: its event, the call it started (if any), its kind and decision. */
+    record Original(long eventId, UUID callId, String kind, String decision) {}
+
+    /** The original of a deleted post, or empty when it was never saved or read. */
+    default Optional<Original> original(long channelId, long messageId) {
+        return Optional.empty();
+    }
+
+    /** Marks a saved post as deleted by the channel at this time. Nothing is ever removed. */
+    default void markDeleted(long eventId, Instant at) {}
+
     default Optional<UUID> callOf(long eventId) {
         return Optional.empty();
     }

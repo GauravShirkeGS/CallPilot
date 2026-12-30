@@ -76,7 +76,9 @@ public final class LotComparison {
         List<TradeCall> account = usable.stream().filter(c -> !c.watchOnly).toList();
         Table a = table(account, settings);
         // The channel's calls: a second try at the same option counts once (owner, 30 Dec 2026).
-        Table all = table(usable.stream().filter(c -> c.repeatOf == null).toList(), settings);
+        // Only calls recorded live since 28 Dec 2026 count for the channel.
+        Table all = table(usable.stream().filter(c -> c.repeatOf == null
+                && !c.tradeDate.isBefore(TradingEngine.CHANNEL_LIVE_FROM)).toList(), settings);
         List<TradeCall> oneLot = rulesFrom == null ? account
                 : account.stream().filter(c -> c.tradeDate.isBefore(rulesFrom)).toList();
         BigDecimal real = oneLot.stream().filter(c -> !c.unreliable && c.main() != null && !c.main().isOpen())

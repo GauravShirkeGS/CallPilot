@@ -312,6 +312,45 @@ public class TradingEngine {
     /** A call that was taken, for the account or as watch only: its ID and the reply. */
     public record Accepted(UUID callId, boolean watchOnly, String message) {}
 
+    /**
+     * The channel's score uses only calls recorded live from this day (owner, 30 Dec 2026). Older history may be
+     * incomplete and is shown separately.
+     */
+    public static final LocalDate CHANNEL_LIVE_FROM = LocalDate.of(2026, 12, 28);
+
+    /** The engine's clock, for the time a channel post was deleted. */
+    public Instant clockNow() {
+        return clock.instant();
+    }
+
+    /**
+     * The channel deleted the post of a call. Not bought yet: cancelled. Bought: the trade and its stop are kept. Either
+     * way the call is kept and marked with the time. Returns what was done.
+     */
+    public synchronized String onChannelDelete(UUID id) {
+        TradeCall call = calls.stream().filter(c -> c.id.equals(id)).findFirst().orElse(null);
+        if (call == null) {
+            return "an older call that is no longer followed; recorded";
+        }
+        if (call.deletedAt == null) {
+            call.deletedAt = clock.instant();
+        }
+        String name = call.contract != null ? call.contract.fullName() : call.symbol;
+        String done;
+        if (call.status == TradeCall.Status.WAITING) {
+            cancel(call, "deleted by the channel before it was bought");
+            done = name + " was not bought yet, so it was cancelled";
+        } else if (call.status == TradeCall.Status.OPEN) {
+            done = name + " is bought: the trade and its stop loss are kept";
+        } else if (call.boughtAt != null || !call.positions.isEmpty()) {
+            done = name + " was already closed; its result is kept";
+        } else {
+            done = name + " was never bought";
+        }
+        store.save(call);
+        return done;
+    }
+
     /** The same option called again while its trade is open: never bought again. callId is the open call. */
     public static final class Repeat extends CallPilotException {
         public final UUID callId;
@@ -1407,7 +1446,8 @@ public class TradingEngine {
             byTag.put(tag, RuleReport.stats(settings.mainRule(), results.stream()
                     .filter(r -> !r.watchOnly() && r.tag() == tag && r.rule() == settings.mainRule()).toList()));
         }
-        List<RuleReport.Stats> channelRules = RuleReport.of(results, r -> !r.repeat());
+        List<RuleReport.Stats> channelRules = RuleReport.of(results, r -> !r.repeat() && r.closedAt() != null
+                && !LocalDate.ofInstant(r.closedAt(), clock.getZone()).isBefore(CHANNEL_LIVE_FROM));
         BigDecimal total = total();
         Account account = new Account(settings.accountName(), settings.capital(), total, purse(),
                 total.subtract(settings.capital()).max(BigDecimal.ZERO), settings.floor(), paused && settings.floorStops(),

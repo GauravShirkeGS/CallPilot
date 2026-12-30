@@ -61,12 +61,12 @@ public class JdbcStore implements Store, PostLog, com.callpilot.core.PostPrices 
                     UPDATE trade_call SET posted_at = ?, bought_at = ?, days_to_expiry = ?, risk_to_sl = ?, reward_to_t1 = ?,
                         minutes_to_entry = ?, high_after_buy = ?, low_after_buy = ?, index_at_call = ?, index_move_15m = ?,
                         active_at = ?, wait_at = ?, not_active_at = ?, plan_qty = ?, max_buy = ?, cross_below = ?, sl_update_to = ?, sl_update_at = ?,
-                        repeat_of = ?
+                        repeat_of = ?, deleted_at = ?
                     WHERE id = ?""",
                     c.postedAt == null ? null : Timestamp.from(c.postedAt), c.boughtAt == null ? null : Timestamp.from(c.boughtAt),
                     c.daysToExpiry, c.riskToSl, c.rewardToT1, c.minutesToEntry, c.highAfterBuy, c.lowAfterBuy, c.indexAtCall,
                     c.indexMove15m, ts(c.activeAt), ts(c.waitAt), ts(c.notActiveAt), c.planQty, c.maxBuy, c.crossBelow, c.slUpdateTo, ts(c.slUpdateAt),
-                    c.repeatOf, c.id);
+                    c.repeatOf, ts(c.deletedAt), c.id);
             List<Object[]> rows = c.positions.stream().map(p -> new Object[] {
                     p.id, c.id, p.main, p.rule.name(), p.quantity, p.openQuantity, p.buyPrice, p.initialStop, p.stop,
                     p.target, p.trail, p.high, p.halfBooked, p.gross, p.charges, p.exitReason,
@@ -330,7 +330,7 @@ public class JdbcStore implements Store, PostLog, com.callpilot.core.PostPrices 
     public List<ChannelPost> newChannelPosts() {
         return jdbc.query("""
                 SELECT id, channel_id, message_id, reply_to_id, kind, body, posted_at FROM channel_post_event
-                WHERE id > (SELECT last_channel_event_id FROM app_state WHERE id = 1) AND kind IN ('NEW', 'EDIT')
+                WHERE id > (SELECT last_channel_event_id FROM app_state WHERE id = 1) AND kind IN ('NEW', 'EDIT', 'DELETE')
                 ORDER BY id LIMIT 50""", (rs, i) -> post(rs));
     }
 
@@ -416,6 +416,45 @@ public class JdbcStore implements Store, PostLog, com.callpilot.core.PostPrices 
                 (rs, i) -> rs.getLong(1), channelId, Timestamp.from(from), Timestamp.from(upTo));
     }
 
+    @Override
+    public Optional<PostLog.Original> original(long channelId, long messageId) {
+        return jdbc.query("""
+                SELECT r.event_id, r.call_id, r.kind, r.decision FROM channel_post_result r
+                JOIN channel_post_event e ON e.id = r.event_id
+                WHERE e.channel_id = ? AND e.message_id = ? AND e.kind IN ('NEW', 'HISTORY') ORDER BY e.id LIMIT 1""",
+                (rs, i) -> new PostLog.Original(rs.getLong("event_id"), rs.getObject("call_id", java.util.UUID.class),
+                        rs.getString("kind"), rs.getString("decision")), channelId, messageId).stream().findFirst();
+    }
+
+    @Override
+    public void markDeleted(long eventId, Instant at) {
+        jdbc.update("UPDATE channel_post_result SET deleted_at = COALESCE(deleted_at, ?) WHERE event_id = ?",
+                Timestamp.from(at), eventId);
+    }
+
+    /** Calls whose post the channel deleted, with their positions. They are never removed. */
+    public List<TradeCall> deletedCalls() {
+        List<TradeCall> calls = jdbc.query("SELECT * FROM trade_call WHERE deleted_at IS NOT NULL ORDER BY created_at",
+                (rs, i) -> call(rs));
+        for (TradeCall c : calls) {
+            c.positions.addAll(jdbc.query("SELECT * FROM position WHERE call_id = ? ORDER BY is_main DESC, exit_rule",
+                    (rs, i) -> position(rs), c.id));
+            c.positions.forEach(p -> {
+                p.chargeKind = c.chargeKind();
+                p.targets = c.targets == null || c.targets.isEmpty() ? List.of(p.target) : List.copyOf(c.targets);
+            });
+        }
+        return calls;
+    }
+
+    /** Saved channel posts from before a day, in the channel's order, read as new posts (for older history only). */
+    public List<ChannelPost> postsBefore(LocalDate day) {
+        return jdbc.query("""
+                SELECT id, channel_id, message_id, reply_to_id, 'NEW' AS kind, body, posted_at FROM channel_post_event
+                WHERE kind IN ('NEW', 'HISTORY') AND posted_at < ? ORDER BY channel_id, message_id, id""",
+                (rs, i) -> post(rs), Timestamp.from(day.atStartOfDay(PostLog.IST).toInstant()));
+    }
+
     public void markChannelPost(long id) {
         jdbc.update("UPDATE app_state SET last_channel_event_id = ? WHERE id = 1", id);
     }
@@ -476,6 +515,7 @@ public class JdbcStore implements Store, PostLog, com.callpilot.core.PostPrices 
         c.slUpdateTo = rs.getBigDecimal("sl_update_to");
         c.slUpdateAt = instant(rs.getTimestamp("sl_update_at"));
         c.repeatOf = rs.getObject("repeat_of", java.util.UUID.class);
+        c.deletedAt = instant(rs.getTimestamp("deleted_at"));
         if (rs.getString("instrument").equals("EQ") && rs.getString("token") != null) {
             c.stock = new Stock(c.symbol, rs.getString("exchange"), rs.getString("token"), c.symbol + "-EQ", null);
         }

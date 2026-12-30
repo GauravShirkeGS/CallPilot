@@ -58,6 +58,18 @@ class ChannelHandlerTest {
                     .map(Entry::callId).findFirst();
         }
 
+        final java.util.Map<Long, Instant> deleted = new java.util.HashMap<>();
+
+        public Optional<Original> original(long channelId, long messageId) {
+            return entries.stream().filter(e -> !e.kind().equals("DELETE") && e.post().channelId() == channelId
+                    && e.post().messageId() == messageId).findFirst()
+                    .map(e -> new Original(e.post().eventId(), e.callId(), e.kind(), e.decision()));
+        }
+
+        public void markDeleted(long eventId, Instant at) {
+            deleted.putIfAbsent(eventId, at);
+        }
+
         private static boolean isCall(Entry e) {
             return e.kind().equals("CALL") || e.kind().equals("REFUSED");
         }

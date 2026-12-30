@@ -42,6 +42,10 @@
   (`expire` called by ChannelWatcher), `PostLog.finish`; `TradingEngine.noteSlUpdate` records SL UPDATE, never
   follows it. Same option again (V18 `repeat_of`): `TradingEngine.acceptChannel`/`repeatCheck`, channel only.
   `JdbcStore.post` must read `wasNull()` right after `reply_to_id`.
+- Deleted posts (V19): ChannelWatcher reads DELETE events; `ChannelHandler.deleted` → `PostLog.original`/`markDeleted`,
+  `TradingEngine.onChannelDelete` (WAITING → cancelled, bought → kept); `trade_call.deleted_at`,
+  `channel_post_result.deleted_at`; never remove anything. `core/DeletedCalls` for the dashboard.
+  Channel score only from `TradingEngine.CHANNEL_LIVE_FROM` (28 Dec 2026); older history via `ChannelReader.callsByDay`.
 - Replay: `core/Replay`, page `/replay` (ReplayPage); no database changes.
 - Channel price check (V16): `core/ClaimCheck`, `PostPrices` (JdbcStore), `TradingEngine.notePost`; tape from the
   post (`taping`). Page `/check` (CheckPage).
