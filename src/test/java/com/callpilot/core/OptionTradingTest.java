@@ -61,9 +61,12 @@ class OptionTradingTest {
     }
 
     private void start(String totalCapital, int maxOpenTrades, ContractBook book) {
-        Settings settings = new Settings(bd("1000"), bd("2000"), 0, bd("10000"), bd("0.3"), 30, 60,
-                ExitRule.HALF_TRAIL, false, LocalTime.of(9, 15), LocalTime.of(15, 0), LocalTime.of(15, 10),
-                Set.of(), bd(totalCapital), maxOpenTrades, bd("1.0"));
+        start(Settings.builder().capital(bd(totalCapital)).floor(BigDecimal.ZERO).maxOpenTrades(maxOpenTrades)
+                .maxTradesPerDay(0).maxRiskPerTrade(bd("1000")).maxDailyLoss(bd("2000")).tradeStocks(true), book);
+    }
+
+    private void start(Settings.Builder builder, ContractBook book) {
+        Settings settings = builder.build();
         PriceFeed feed = new PriceFeed() {
             public void watch(String s, BigDecimal reference) {}
             public void unwatch(String s) {}
@@ -132,17 +135,16 @@ class OptionTradingTest {
     }
 
     @Test
-    void peCallIsRoundedDownToWholeLots() {
+    void everyTradeBuysTheConfiguredLotsWhateverTheRiskAllows() {
         market.put(NIFTY_PE, bd("40"));
         assertEquals("Accepted.", say("BUY NIFTY 26000 PE AT 40 SL 37 TGT 50"));
-        // Risk allows 5 lots (3 x 65 = 195 each), capital only 3 (2,600 each).
-        assertEquals(195, call().main().quantity);
-        assertEquals(3, call().main().lots());
+        assertEquals(65, call().main().quantity); // 1 lot, although the risk would allow 5
+        assertEquals(1, call().main().lots());
         say("EXIT NIFTY");
-        market.put(NIFTY_PE, bd("20"));
-        say("BUY NIFTY 26000 PE AT 20 SL 12 TGT 40");
-        // Risk 8 x 65 = 520 a lot, so only 1 lot fits in ₹1,000.
-        assertEquals(65, call().main().quantity);
+        start(Settings.builder().capital(bd("10000")).floor(BigDecimal.ZERO).lotsPerTrade(3).maxTradesPerDay(0)
+                .maxRiskPerTrade(bd("1000")), SampleContracts.list());
+        say("BUY NIFTY 26000 PE AT 40 SL 37 TGT 50");
+        assertEquals(195, call().main().quantity);
         assertTrue(call().positions.stream().allMatch(p -> p.quantity % 65 == 0));
     }
 
@@ -161,22 +163,25 @@ class OptionTradingTest {
     void oneLotTooMuchIsRefusedWithItsCostAndRisk() {
         market.put(SENSEX_CE, bd("600"));
         String cost = say("BUY SENSEX 82000 CE AT 600 SL 560 TGT 700");
-        assertTrue(cost.contains("1 lot = 20 units: costs ₹12,000.00 and risks ₹800.00"), cost);
-        String risk = say("BUY SENSEX 82000 CE AT 420 SL 360 TGT 500");
-        assertTrue(risk.contains("risks ₹1,200.00") && risk.contains("₹1,000.00 risk"), risk);
-        assertTrue(store.saved.isEmpty());
+        assertTrue(cost.startsWith("WATCH ONLY") && cost.contains("1 lot (20) of SENSEX 82000 CE 31 DEC 2026 costs "
+                + "₹12,120.00 at ₹606.00. The purse has ₹10,000.00."), cost);
+        market.put("SENSEX26DEC82500CE", bd("300"));
+        String risk = say("BUY SENSEX 82500 CE AT 300 SL 240 TGT 360");
+        assertTrue(risk.startsWith("WATCH ONLY") && risk.contains("risks ₹1,200.00")
+                && risk.contains("Limit: ₹1,000.00 per trade"), risk);
+        assertEquals(2, store.saved.size());
+        assertTrue(store.saved.stream().allMatch(c -> c.watchOnly && c.main().quantity == 20));
+        assertTrue(engine.liveCalls().isEmpty()); // watched calls are not the account's trades
     }
 
     @Test
-    void oneLotSkipsTheHalfSaleAndTrailsTheFullLot() {
+    void oneLotIsSoldWholeAtTarget1() {
         market.put(SENSEX_CE, bd("420"));
         post(EXAMPLE);
         price(SENSEX_CE, "460");
-        assertMoney("420", call().main().stop); // stop moved to the buy price at 1x risk
+        assertMoney("380", call().main().stop); // T1 keeps the stop until target 1
         assertTrue(say("HALF SENSEX").contains("Only 1 lot"));
         price(SENSEX_CE, "500");
-        assertEquals(20, call().main().openQuantity); // target reached, nothing sold
-        price(SENSEX_CE, "540", "500");
         assertFalse(call().main().isOpen());
         assertMoney("1600", call().main().gross); // (500 - 420) x 20
         assertEquals(TradeCall.Status.CLOSED, call().status);
@@ -184,15 +189,18 @@ class OptionTradingTest {
 
     @Test
     void halfIsSoldInWholeLots() {
+        start(Settings.builder().capital(bd("10000")).floor(BigDecimal.ZERO).lotsPerTrade(3).maxTradesPerDay(0)
+                .maxRiskPerTrade(bd("1000")), SampleContracts.list());
         market.put(NIFTY_PE, bd("40"));
         say("BUY NIFTY 26000 PE AT 40 SL 37 TGT 50");
-        price(NIFTY_PE, "50");
-        assertEquals(130, call().main().openQuantity); // 3 lots: 1 lot sold at the target, 2 trailed
-        assertMoney("650", call().main().gross);
+        price(NIFTY_PE, "45");
+        say("HALF NIFTY");
+        assertEquals(130, call().main().openQuantity); // 3 lots: half rounds down to 1 lot
+        assertMoney("325", call().main().gross); // (45 - 40) x 65
     }
 
     @Test
-    void sensexExitActsOnlyWhenExactlyOneSensexTradeIsOpen() {
+    void sensexExitActsOnlyWhenExactlyOneSensexTradeIsOpenAndNeverFromTheChannel() {
         start("20000", 2, SampleContracts.list());
         market.put(SENSEX_CE, bd("420"));
         market.put("SENSEX26DEC82500CE", bd("300"));
@@ -200,11 +208,12 @@ class OptionTradingTest {
         say("BUY SENSEX 82500 CE AT 300 SL 270 TGT 360");
         assertEquals(2, store.saved.size());
         assertEquals(Set.of("SENSEX"), engine.liveCalls().keySet()); // channel posts know both as SENSEX
-        post("Sensex exit");
-        assertTrue(last().contains("2 trades are active for SENSEX"), last());
+        assertTrue(say("EXIT SENSEX").contains("2 trades are active for SENSEX"));
         assertTrue(store.saved.stream().allMatch(c -> c.status == TradeCall.Status.OPEN));
         say("EXIT SENSEX 82500 CE");
-        post("Sensex exit");
+        post("Sensex exit"); // channel posts never sell
+        assertEquals(TradeCall.Status.OPEN, store.saved.get(0).status);
+        say("EXIT SENSEX");
         assertTrue(store.saved.stream().allMatch(c -> c.status == TradeCall.Status.CLOSED));
     }
 
@@ -215,7 +224,8 @@ class OptionTradingTest {
         market.put(NIFTY_PE, bd("40"));
         say("BUY SENSEX 82000 CE AT 420 SL 380 TGT 500");
         String reply = say("BUY NIFTY 26000 PE AT 40 SL 37 TGT 50");
-        assertTrue(reply.contains("One lot of NIFTY 26000 PE") && reply.contains("₹1,600.00 capital"), reply);
+        assertTrue(reply.contains("1 lot (65) of NIFTY 26000 PE") && reply.contains("costs ₹2,626.00 at ₹40.40")
+                && reply.contains("The purse has ₹1,600.00"), reply);
     }
 
     @Test
@@ -256,7 +266,7 @@ class OptionTradingTest {
         assertTrue(last().contains("not available"), last());
         market.put("TATASTEEL", bd("150"));
         assertEquals("Accepted.", say("BUY TATASTEEL\nENTRY 150\nSL 146\nTARGET 158"));
-        assertEquals(66, call().main().quantity); // ₹10,000 / ₹150, below the 250 shares the risk would allow
+        assertEquals(1, call().main().quantity); // a stock's lot is 1 share
     }
 
     // ---- PLAN log ---------------------------------------------------------------------------
@@ -269,9 +279,8 @@ class OptionTradingTest {
                 "BUY option SENSEX 82000 CE, expiry nearest that has not passed",
                 "entry ₹420.00, stop loss ₹380.00, target ₹500.00",
                 "contract: SENSEX 82000 CE 31 DEC 2026 · BFO · lot 20 · token 1001",
-                "between ₹415.80 and ₹424.20 (1%)",
-                "size at the entry: 1 lot (20), cost ₹8,400.00, risk ₹800.00",
-                "at ₹500.00 nothing is sold (1 lot)", "checks: all pass now");
+                "from ₹415.80 to ₹424.20",
+                "size: 1 lot (20), cost up to ₹8,484.00, risk ₹800.00", "decision: BUY for account SMALL");
         assertEquals(TradeCall.Status.OPEN, call().status);
     }
 
@@ -279,30 +288,32 @@ class OptionTradingTest {
     void planShowsWhyACallWillBeRefusedAndChangesNothing() {
         market.put(SENSEX_CE, bd("600"));
         say("BUY SENSEX 82000 CE AT 600 SL 560 TGT 700");
-        assertPlan("PLAN for bot message", "size: NONE - one lot costs ₹12,000.00 and risks ₹800.00",
-                "WILL BE REFUSED: One lot of SENSEX 82000 CE 31 DEC 2026 is more than the limits allow");
+        assertPlan("PLAN for bot message", "size: 1 lot (20), cost up to ₹12,120.00, risk ₹800.00",
+                "WATCH ONLY (1 lot, not part of the account): 1 lot (20) of SENSEX 82000 CE 31 DEC 2026 costs");
         say("BUY SENSEX 82050 CE AT 420 SL 380 TGT 500");
         assertPlan("contract: NOT FOUND - there is no SENSEX 82050 CE", "WILL BE REFUSED");
         post("Sensex 82000 ce\nBuy 420\nTgt 500");
-        assertPlan("not clear enough: no stop loss", "Nothing will be done");
+        assertPlan("A call without its stop loss: waiting up to 60 seconds", "Nothing is bought before the stop loss is known");
         post("Good morning, market looks strong");
-        assertPlan("Not a call and not about an open trade");
+        assertPlan("Not a call and not an update");
         say("hello bhai");
         assertPlan("not understood");
-        assertTrue(store.saved.isEmpty());
+        assertTrue(store.saved.stream().allMatch(c -> c.watchOnly)); // only the watched one
     }
 
     @Test
     void planForStocksExitsAndHalves() {
         market.put("TATASTEEL", bd("150"));
         say("BUY TATASTEEL ENTRY 150 SL 146 TARGET 158");
-        assertPlan("BUY stock TATASTEEL", "between ₹149.55 and ₹150.45 (0.3%)", "size at the entry: 66 shares, cost ₹9,900.00");
+        assertPlan("BUY stock TATASTEEL", "from ₹149.55 to ₹150.45", "size: 1 share, cost up to ₹150.45");
         say("HALF TATASTEEL");
-        assertPlan("Sell 33 of TATASTEEL at the current price (now ₹150.00), keep 33");
+        assertPlan("Nothing: only 1 of TATASTEEL is open.");
         say("EXIT TATASTEEL");
         market.put(SENSEX_CE, bd("420"));
         post(EXAMPLE);
         post("Sensex exit");
+        assertPlan("Not a call and not an update");
+        say("EXIT SENSEX");
         assertPlan("Sell all 1 lot (20) of SENSEX 82000 CE 31 DEC 2026 at the current price (now ₹420.00)");
         say("EXIT SENSEX");
         assertPlan("Nothing: There is no active trade in SENSEX");

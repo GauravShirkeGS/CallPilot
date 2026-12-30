@@ -15,19 +15,31 @@ server:
   address: 127.0.0.1   # the dashboard has no login, so keep it on this computer only
 
 callpilot:
-  # Virtual account. Used for stocks and options alike.
-  total-capital: ${TOTAL_CAPITAL:10000}            # all open and waiting trades together
-  max-open-trades: ${MAX_OPEN_TRADES:1}            # trades at the same time; 0 = no limit
-  max-capital-per-trade: ${MAX_CAPITAL_PER_TRADE:10000}  # as many whole lots or shares as fit in this
-  risk-per-trade: ${RISK_PER_TRADE:1000}           # most one trade may lose at its stop loss, before charges
-  max-daily-loss: ${MAX_DAILY_LOSS:2000}
-  max-trades-per-day: ${MAX_TRADES_PER_DAY:0}      # 0 = no daily count
+  # The one virtual account (owner's rules, 27 Dec 2026). total = capital + realised results after charges;
+  # purse = min(capital, total); anything above the capital is set aside. Calls the account does not take (BTST,
+  # stocks, calls skipped by a limit) are WATCH ONLY: followed with 1 lot, never part of the account's results.
+  account:
+    name: SMALL
+    capital: ${ACCOUNT_CAPITAL:15000}
+    floor: ${ACCOUNT_FLOOR:10500}                     # a Telegram warning at this total (floor-stops: false)
+    floor-stops: false                                # true: new trades stop at the floor until RESUME
+    lots-per-trade: ${LOTS_PER_TRADE:1}                # used only with fit-lots: false
+    fit-lots: true                                    # the most lots that fit the purse and max-risk-per-trade, at least 1
+    max-open-trades: ${MAX_OPEN_TRADES:1}             # 0 = no limit
+    max-trades-per-day: ${MAX_TRADES_PER_DAY:0}       # 0 = no daily count (paper rules from 30 Dec 2026)
+    max-risk-per-trade: ${MAX_RISK_PER_TRADE:3000}    # entry to stop loss (from the top for ranges and ++), before charges
+    max-daily-loss: ${MAX_DAILY_LOSS:0}               # 0 = no daily loss limit
+    trade-tags: [NORMAL, RISKY]                       # BTST is never traded (watch only)
+    trade-stocks: false                               # stock calls are watch only
+    full-enabled: false                               # the FULL account is not built; true refuses to start
   entry-tolerance-percent: 0.3     # stocks: buy only within this distance of ENTRY
   option-entry-tolerance-percent: ${OPTION_ENTRY_TOLERANCE_PERCENT:1.0}  # options: same, on the premium
+  above-max-percent: ${ABOVE_MAX_PERCENT:2}  # options "160 ++" or ABOVE 160: buy from 160 up to this % higher
   entry-expiry-minutes: 30         # give up if the price does not come near ENTRY
   max-message-age-seconds: 60      # ignore old BUY messages, for example after a restart
-  default-exit-rule: HALF_TRAIL    # FULL, HALF_TRAIL, TRAIL or MANUAL
-  # Off so you can try simulated prices at any time. Turn on before using real prices.
+  default-exit-rule: T1            # T1 (sell all at target 1); STEP and PROTECT are compared in the background
+  # Off so you can try simulated prices at any time. Live prices (feed: angelone) always enforce market hours,
+  # holidays and the 15:10 close, whatever this says.
   enforce-market-hours: ${ENFORCE_MARKET_HOURS:false}
   market-open: "09:15"
   last-entry: "15:00"
@@ -38,6 +50,18 @@ callpilot:
     # Angel One's public instrument file (no login). Loaded daily after 08:30; option calls are refused until it is.
     instrument-url: https://margincalculator.angelbroking.com/OpenAPI_File/files/OpenAPIScripMaster.json
     cache-dir: data
+  # Prices: simulated (random, the default) or angelone (live Angel One SmartAPI prices, still PAPER trading only).
+  # With angelone, set ANGEL_API_KEY, ANGEL_CLIENT_CODE, ANGEL_PIN and ANGEL_TOTP_SECRET as environment variables
+  # (STS: Run Configurations > Environment). Never put them in this file.
+  feed: ${CALLPILOT_FEED:simulated}
+  angel:
+    api-url: https://apiconnect.angelone.in
+    stream-url: wss://smartapisocket.angelone.in/smart-stream
+    # Headers the SmartAPI docs ask for. Angel One checks the IP only for orders, which CallPilot never sends.
+    client-local-ip: 127.0.0.1
+    client-public-ip: 127.0.0.1
+    mac-address: "00:00:00:00:00:00"
+    block-file: data/angel-login-blocked.txt   # saved after two refused logins; delete it to allow logins again
   telegram:
     api-url: https://api.telegram.org
     token: ${TELEGRAM_BOT_TOKEN:}

@@ -84,16 +84,12 @@ public final class MessageParser {
                 case "TARGET" -> target = number(value, key);
                 case "EXIT" -> {
                     rule = switch (value.toUpperCase(Locale.ROOT)) {
-                        case "FULL" -> ExitRule.FULL;
-                        case "HALF" -> ExitRule.HALF_TRAIL;
-                        case "TRAIL" -> ExitRule.TRAIL;
-                        case "MANUAL" -> ExitRule.MANUAL;
-                        default -> throw new CallPilotException("EXIT must be FULL, HALF, TRAIL or MANUAL.");
+                        case "T1" -> ExitRule.T1;
+                        case "STEP" -> ExitRule.STEP;
+                        case "PROTECT" -> ExitRule.PROTECT;
+                        case "LOCK" -> ExitRule.LOCK;
+                        default -> throw new CallPilotException("EXIT must be T1, STEP, PROTECT or LOCK.");
                     };
-                    boolean trails = rule == ExitRule.HALF_TRAIL || rule == ExitRule.TRAIL;
-                    if (trails && i < t.length && !KEYWORDS.contains(t[i].toUpperCase(Locale.ROOT))) {
-                        trail = number(t[i++], "EXIT");
-                    }
                 }
                 default -> throw new CallPilotException(
                         "I did not understand \"" + t[i - 2] + "\". Nothing was done. Send HELP for the format.");

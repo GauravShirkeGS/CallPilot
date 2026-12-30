@@ -40,14 +40,16 @@ class TradingEngineTest {
     }
 
     private void restart() {
-        Settings settings = new Settings(bd("500"), bd("1500"), 3, bd("25000"), bd("0.3"), 30, 60,
-                ExitRule.HALF_TRAIL, true, LocalTime.of(9, 15), LocalTime.of(15, 0), LocalTime.of(15, 10),
-                Set.of(LocalDate.of(2026, 12, 25)), bd("1000000"), 0, bd("1.0"));
+        // Stock tests: a fixed 125 shares a trade, risk 500 a trade and 1,500 a day, 3 trades a day.
+        Settings settings = Settings.builder().capital(bd("1000000")).floor(BigDecimal.ZERO).lotsPerTrade(125)
+                .maxOpenTrades(0).maxTradesPerDay(3).maxRiskPerTrade(bd("500")).maxDailyLoss(bd("1500"))
+                .tradeStocks(true).enforceMarketHours(true).holidays(Set.of(LocalDate.of(2026, 12, 25))).build();
         PriceFeed feed = new PriceFeed() {
             public void watch(String s, BigDecimal reference) {}
             public void unwatch(String s) {}
             public Optional<BigDecimal> latest(String s) { return Optional.ofNullable(market.get(s)); }
-            public boolean simulated() { return false; }
+            // Prices set by hand, like simulated ones. Live mode has its own test (LivePriceEngineTest).
+            public boolean simulated() { return true; }
         };
         Clock clock = new Clock() {
             public ZoneId getZone() { return IST; }
@@ -90,20 +92,23 @@ class TradingEngineTest {
     void quantityComesFromTheRiskLimit() {
         assertEquals("Accepted.", say(CALL));
         assertEquals(125, call().main().quantity);
-        assertEquals(5, call().positions.size());
+        assertEquals(9, call().positions.size()); // the main trade and one per exit rule (not the entry tests)
     }
 
     @Test
     void chargesMatchTheWorkedExample() {
-        BigDecimal total = Charges.buy(bd("150"), 125).add(Charges.sell(bd("158"), 125));
-        assertTrue(total.subtract(bd("20.5")).abs().compareTo(bd("0.5")) < 0, total.toString());
+        // Angel One: buy ₹18,750: brokerage 18.75 (0.1%), exchange 0.58, SEBI 0.02, GST 3.48, stamp 0.56 = 23.39
+        // sell ₹19,750: brokerage 19.75, exchange 0.61, SEBI 0.02, GST 3.67, STT 4.94 = 28.98
+        assertEquals(bd("23.39"), Charges.buy(bd("150"), 125));
+        assertEquals(bd("28.98"), Charges.sell(bd("158"), 125));
     }
 
     @Test
     void straightFallLosesTheRiskAmountOnEveryRule() {
         say(CALL);
         price("148", "146");
-        for (ExitRule r : ExitRule.values()) {
+        // The channel's stop on every rule that uses it (the own stops are closer; the entry tests did not buy).
+        for (ExitRule r : List.of(ExitRule.T1, ExitRule.STEP, ExitRule.PROTECT, ExitRule.LOCK, ExitRule.PROTECT_THIRD)) {
             assertMoney("-500", gross(r));
         }
         assertEquals(TradeCall.Status.CLOSED, call().status);
@@ -117,53 +122,80 @@ class TradingEngineTest {
     }
 
     @Test
-    void breakEvenAfterReaching155() {
+    void protectMovesItsStopToTheBuyPriceHalfwayToTarget1() {
         say(CALL);
-        price("155", "150");
-        assertMoney("0", gross(ExitRule.HALF_TRAIL));
-        assertTrue(gross(ExitRule.FULL).signum() == 0, "FULL is still open");
+        price("154", "150"); // halfway to 158 is 154
+        assertMoney("0", gross(ExitRule.PROTECT));
+        assertTrue(call().main().isOpen(), "T1 has no halfway stop");
         price("146");
-        assertMoney("-500", gross(ExitRule.FULL));
+        assertMoney("-500", gross(ExitRule.T1));
+        assertMoney("-500", gross(ExitRule.STEP));
+        assertMoney("-500", call().main().gross);
     }
 
     @Test
-    void reachesTargetThenFalls() {
+    void theMainRuleSellsEverythingAtTarget1() {
         say(CALL);
-        price("158", "154");
-        assertMoney("1000", gross(ExitRule.FULL));
-        assertMoney("748", gross(ExitRule.HALF_TRAIL)); // 62 x 8 + 63 x 4
+        price("158");
+        assertMoney("1000", call().main().gross);
+        assertFalse(call().main().isOpen());
+        assertEquals("Target 1", call().main().exitReason);
+        assertMoney("1000", gross(ExitRule.T1));
+        assertMoney("1000", gross(ExitRule.PROTECT));
+        assertMoney("1000", gross(ExitRule.STEP)); // one target: it is also the last
+        assertTrue(sent.stream().anyMatch(s -> s.startsWith("PAPER SELL TATASTEEL at ₹158.00")), sent.toString());
     }
 
     @Test
-    void bigRunIsTrailed() {
-        say(CALL);
-        price("158", "164", "170", "166");
-        assertMoney("1504", gross(ExitRule.HALF_TRAIL)); // 62 x 8 + 63 x 16
-        assertMoney("2000", gross(ExitRule.TRAIL));
+    void stepRaisesTheStopEachTargetAndSellsAtTheLast() {
+        ChannelHandler channel = new ChannelHandler(engine, (text, id) -> sent.add(text));
+        market.put("TATASTEEL", bd("150.10"));
+        channel.onPost("NEW", "BUY TATASTEEL ABOVE 150 SL 146.5 TGT 158/165/172", now);
+        assertEquals(List.of(bd("158"), bd("165"), bd("172")), call().main().targets);
+        price("158");
+        assertFalse(call().main().isOpen()); // the main rule sells all at target 1
+        assertMoney("987.50", call().main().gross); // (158 - 150.10) x 125
+        Position step = call().positions.stream().filter(p -> !p.main && p.rule == ExitRule.STEP).findFirst().orElseThrow();
+        assertMoney("150.10", step.stop); // target 1: stop to the buy price
+        price("165");
+        assertMoney("158", step.stop); // target 2: stop to target 1
+        price("172");
+        assertFalse(step.isOpen());
+        assertEquals("Last target", step.exitReason);
+        assertMoney("2737.50", step.gross); // (172 - 150.10) x 125
     }
 
     @Test
-    void manualExitLeavesTheOtherRulesRunning() {
+    void stepFallingBackAfterTarget2SellsAtTarget1() {
+        ChannelHandler channel = new ChannelHandler(engine, (text, id) -> sent.add(text));
+        market.put("TATASTEEL", bd("150.10"));
+        channel.onPost("NEW", "BUY TATASTEEL ABOVE 150 SL 146.5 TGT 158/165/172", now);
+        price("158", "165", "160", "157");
+        assertMoney("862.50", gross(ExitRule.STEP)); // sold at 157, the first price at or below the stop of 158
+        assertEquals("Raised stop", call().positions.stream().filter(p -> p.rule == ExitRule.STEP && !p.main)
+                .findFirst().orElseThrow().exitReason);
+    }
+
+    @Test
+    void manualExitLeavesTheComparisonRulesRunning() {
         say(CALL);
         price("153");
         say("EXIT TATASTEEL");
         assertMoney("375", call().main().gross);
-        assertMoney("375", gross(ExitRule.MANUAL));
         price("158");
-        assertMoney("1000", gross(ExitRule.FULL));
+        assertMoney("1000", gross(ExitRule.T1));
         assertMoney("375", call().main().gross);
     }
 
     @Test
-    void sellHalfThenTargetDoesNotSellTwice() {
+    void sellHalfThenTarget1SellsTheRest() {
         say(CALL);
         price("153");
         say("HALF TATASTEEL");
         assertEquals(63, call().main().openQuantity);
         price("158");
-        assertEquals(63, call().main().openQuantity);
-        price("154");
         assertFalse(call().main().isOpen());
+        assertMoney("690", call().main().gross); // 62 x 3 by hand + 63 x 8 at target 1
     }
 
     @Test
@@ -190,17 +222,20 @@ class TradingEngineTest {
     void channelCallAboveNeverFillsBelowEntry() {
         ChannelHandler channel = new ChannelHandler(engine, (text, id) -> sent.add(text));
         market.put("TATASTEEL", bd("149.90"));
-        channel.onPost("NEW", "BUY TATASTEEL ABOVE 150 SL 146 TGT 158/165", now);
+        // ABOVE counts risk from the top of the entry (150.45): 125 x 3.95 = 493.75, inside the 500 limit.
+        channel.onPost("NEW", "BUY TATASTEEL ABOVE 150 SL 146.5 TGT 158/165", now);
+        assertFalse(call().watchOnly);
         assertNull(call().main());
         price("150.10");
         assertMoney("150.10", call().main().buyPrice);
         channel.onPost("EDIT", "BUY TATASTEEL ABOVE 150 SL 147 TGT 158/165", now);
-        assertMoney("146", call().main().stop);
+        assertMoney("146.5", call().main().stop);
+        // Updates from the channel are never traded: "book half" and "exit" posts change nothing.
         channel.onPost("NEW", "TATASTEEL book half", now);
-        channel.onPost("NEW", "TATASTEEL book half", now);
-        assertEquals(61, call().main().openQuantity);
         channel.onPost("NEW", "EXIT TATASTEEL", now);
-        assertEquals(TradeCall.Status.CLOSED, call().status);
+        assertEquals(call().main().quantity, call().main().openQuantity);
+        assertEquals(TradeCall.Status.OPEN, call().status);
+        engine.exit("TATASTEEL");
         channel.onPost("NEW", "BUY TATASTEEL ABOVE 150 SL 146 TGT 158", now.minusSeconds(61));
         assertTrue(sent.get(sent.size() - 1).contains("too old"));
     }
@@ -222,9 +257,11 @@ class TradingEngineTest {
         engine.onPrices();
         say(CALL.replace("TATASTEEL", "BBB"));
         say(CALL.replace("TATASTEEL", "CCC"));
-        // Limit left: 1500 - 520 (loss with charges) - 508 (open risk + buy charges) = 472, so the third trade gets a smaller size.
-        assertEquals(118, call().main().quantity);
-        assertTrue(say(CALL.replace("TATASTEEL", "DDD")).contains("Daily limit"));
+        // Limit left: 1500 - 550 (loss with Angel One charges) - 523 (open risk + buy charges) = 426. The fixed 125
+        // shares risk 500, so the third call is not traded: it is followed as watch only, with 1 share.
+        assertTrue(call().watchOnly);
+        assertTrue(call().watchReason.contains("left of today's loss limit"), call().watchReason);
+        assertEquals(1, call().main().quantity);
     }
 
     @Test
@@ -232,7 +269,8 @@ class TradingEngineTest {
         say(CALL);
         price("130");
         market.put("BBB", bd("150"));
-        assertTrue(say(CALL.replace("TATASTEEL", "BBB")).contains("Not enough risk limit"));
+        String reply = say(CALL.replace("TATASTEEL", "BBB"));
+        assertTrue(reply.startsWith("WATCH ONLY") && reply.contains("left of today's loss limit"), reply);
     }
 
     @Test
@@ -255,7 +293,7 @@ class TradingEngineTest {
         assertTrue(say("SL 149").contains("149.00"));
         price("149");
         assertMoney("-125", call().main().gross);
-        assertTrue(call().positions.stream().anyMatch(p -> p.rule == ExitRule.FULL && p.isOpen()));
+        assertTrue(call().positions.stream().anyMatch(p -> !p.main && p.rule == ExitRule.T1 && p.isOpen()));
     }
 
     @Test
@@ -272,19 +310,20 @@ class TradingEngineTest {
         say(CALL);
         assertTrue(say("STOP ALL").contains("Closed 1"));
         restart();
-        assertTrue(say(CALL).contains("blocked by STOP ALL"));
+        assertTrue(say(CALL).contains("blocked by STOP ALL")); // followed as watch only
         say("RESUME");
-        assertEquals("Accepted.", say(CALL));
+        assertEquals("Accepted.", say(CALL)); // the watched copy does not block the account
     }
 
     @Test
     void openTradeSurvivesRestart() {
         say(CALL);
         price("155");
+        say("SL 149");
         restart();
-        price("150");
+        price("149");
         assertFalse(call().main().isOpen());
-        assertMoney("0", call().main().gross);
+        assertMoney("-125", call().main().gross); // the raised stop was kept
     }
 
     @Test
@@ -298,11 +337,17 @@ class TradingEngineTest {
     static class MemoryStore implements Store {
         final List<TradeCall> saved = new ArrayList<>();
         boolean stopped;
+        boolean paused;
+        /** The account's result of earlier days, as the database would sum it. */
+        BigDecimal pastResult = BigDecimal.ZERO;
 
         public void save(TradeCall c) { if (!saved.contains(c)) saved.add(c); }
         public List<TradeCall> loadCurrent(LocalDate today) { return List.copyOf(saved); }
         public boolean isStopped() { return stopped; }
         public void setStopped(boolean s) { stopped = s; }
+        public boolean isPaused() { return paused; }
+        public void setPaused(boolean p) { paused = p; }
+        public BigDecimal accountResultBefore(LocalDate day) { return pastResult; }
         public List<RuleResult> ruleResults() { return List.of(); }
     }
 }
